@@ -18,6 +18,7 @@ function element(extra = {}) {
             contains: (c) => classes.has(c),
         },
         focus() { this.focused = true; }, blur() { this.focused = false; }, select() {},
+        setAttribute(name, value) { this[name] = value; },
         ...extra,
     };
 }
@@ -369,3 +370,213 @@ describe('when there is no page to search', () => {
         expect(p.els.artefactSearchCount.textContent).toBe('3 matches');
     });
 });
+
+describe('searching on the Table tab', () => {
+    const cells = [{index: 0, label: 'title'}, {index: 1, label: 'note'}];
+    function tablePage() {
+        const p = page(found);
+        p.view = {setSearch: vi.fn((query) => (query.trim() ? cells : [])), showMatch: vi.fn()};
+        p.tab = {kind: 'table'};
+        p.controller.panel = {getActiveTab: () => p.tab};
+        p.controller._tableView = p.view;
+        return p;
+    }
+    const enter = async (p) => {
+        p.context.handleArtefactSearchKey({key: 'Enter', shiftKey: false, preventDefault() {}, target: p.els.artefactSearchInput});
+        await vi.advanceTimersByTimeAsync(0);
+    };
+
+    it('searches the table and not the page', async () => {
+        const p = tablePage();
+        await type(p, 'ranun');
+
+        expect(p.api.search_artefacts).not.toHaveBeenCalled();
+        expect(p.view.setSearch).toHaveBeenCalledWith('ranun');
+        expect(p.els.artefactSearchCount.textContent).toBe('2 matches');
+        expect(p.els.artefactSearchPrev.disabled).toBe(false);
+    });
+
+    it('still searches the page on another tab, and leaves the table unmarked', async () => {
+        const p = tablePage();
+        p.tab = {kind: 'node'};
+        await type(p, 'ranun');
+
+        expect(p.api.search_artefacts).toHaveBeenCalledWith('ranun');
+        expect(p.view.setSearch).not.toHaveBeenCalledWith('ranun');
+    });
+
+    it('Enter steps through the cells, wrapping, without opening a tab', async () => {
+        const p = tablePage();
+        await type(p, 'ranun');
+
+        await enter(p);
+        expect(p.els.artefactSearchCount.textContent).toBe('1 of 2 matches');
+        expect(p.view.showMatch).toHaveBeenLastCalledWith(0);
+        await enter(p);
+        expect(p.els.artefactSearchCount.textContent).toBe('2 of 2 matches');
+        expect(p.view.showMatch).toHaveBeenLastCalledWith(1);
+        await enter(p);
+        expect(p.els.artefactSearchCount.textContent).toBe('1 of 2 matches');
+        expect(p.controller.openOrActivateTab).not.toHaveBeenCalled();
+    });
+
+    it('clears the marks when the active tab is no longer the table', async () => {
+        const p = tablePage();
+        await type(p, 'ranun');
+
+        p.tab = {kind: 'node'};
+        await p.context.rerunArtefactSearch();
+
+        expect(p.view.setSearch).toHaveBeenLastCalledWith('');
+        expect(p.api.search_artefacts).toHaveBeenCalledWith('ranun');
+    });
+
+    it('Done clears the marks too', async () => {
+        const p = tablePage();
+        await type(p, 'ranun');
+
+        p.context.doneArtefactSearch();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(p.view.setSearch).toHaveBeenLastCalledWith('');
+        expect(p.els.artefactSearchCount.textContent).toBe('');
+    });
+
+    it('says No matches when no cell has the text', async () => {
+        const p = tablePage();
+        p.view.setSearch = vi.fn(() => []);
+        await type(p, 'zzz');
+
+        expect(p.els.artefactSearchCount.textContent).toBe('No matches');
+        expect(p.els.artefactSearchNext.disabled).toBe(true);
+    });
+
+    it('follows the tab: switching to the table searches its cells, switching away goes back to the page', async () => {
+        const p = tablePage();
+        p.tab = {kind: 'node'};
+        await type(p, 'ranun');
+        expect(p.view.setSearch).not.toHaveBeenCalledWith('ranun');
+
+        p.tab = {kind: 'table'};
+        await p.context.rerunSearchOnTabChange();
+        expect(p.view.setSearch).toHaveBeenLastCalledWith('ranun');
+        expect(p.els.artefactSearchCount.textContent).toBe('2 matches');
+
+        p.tab = {kind: 'node'};
+        await p.context.rerunSearchOnTabChange();
+        expect(p.view.setSearch).toHaveBeenLastCalledWith('');
+    });
+
+    it('does not search again, or lose the step, when the tab change leaves the mode as it was', async () => {
+        const p = tablePage();
+        await type(p, 'ranun');
+        await enter(p);
+        const calls = p.view.setSearch.mock.calls.length;
+
+        await p.context.rerunSearchOnTabChange();
+
+        expect(p.view.setSearch.mock.calls.length).toBe(calls);
+        expect(p.els.artefactSearchCount.textContent).toBe('1 of 2 matches');
+    });
+
+    it('does not open a wrong tab when the panel holding the table was closed', async () => {
+        const p = tablePage();
+        await type(p, 'ranun');
+        await enter(p);
+
+        delete p.context.panelControllers.bottom; // the panel is closed
+        await enter(p);
+
+        expect(p.controller.openOrActivateTab).not.toHaveBeenCalled();
+        expect(p.api.search_artefacts).toHaveBeenCalledWith('ranun'); // searched again, as the page
+    });
+
+    describe('with a panel the user chose', () => {
+        function twoPanels() {
+            const p = tablePage(); // bottom: the table
+            const other = {setSearch: vi.fn(() => cells), showMatch: vi.fn()};
+            p.context.panelControllers.top = {
+                renderTabStripView: vi.fn(), openOrActivateTab: vi.fn(),
+                panel: {getActiveTab: () => ({kind: 'node'})}, _tableView: other,
+            };
+            return p;
+        }
+
+        it('searches the page when the chosen panel shows a page, even if another panel shows a table', async () => {
+            const p = twoPanels();
+            p.context.focusedPanel = 'top';
+            p.context.panelFocusChosen = true;
+            await type(p, 'ranun');
+
+            expect(p.api.search_artefacts).toHaveBeenCalledWith('ranun');
+            expect(p.view.setSearch).not.toHaveBeenCalledWith('ranun');
+        });
+
+        it('searches the table in the chosen panel when it shows one', async () => {
+            const p = twoPanels();
+            p.context.focusedPanel = 'bottom';
+            p.context.panelFocusChosen = true;
+            await type(p, 'ranun');
+
+            expect(p.view.setSearch).toHaveBeenCalledWith('ranun');
+        });
+
+        it('uses the topmost visible table when no panel has been chosen', async () => {
+            const p = twoPanels();
+            p.context.panelFocusChosen = false;
+            await type(p, 'ranun');
+
+            expect(p.view.setSearch).toHaveBeenCalledWith('ranun');
+            expect(p.api.search_artefacts).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('keeping the place among the matches', () => {
+        it('stays on the current cell when the same search runs again, without scrolling', async () => {
+            const p = tablePage();
+            await type(p, 'ranun');
+            await enter(p);
+            await enter(p); // 2 of 2
+
+            await p.context.rerunArtefactSearch(); // a page opened, or a cell was edited
+
+            expect(p.els.artefactSearchCount.textContent).toBe('2 of 2 matches');
+            expect(p.view.showMatch).toHaveBeenLastCalledWith(1, false);
+        });
+
+        it('starts again when the text typed changes', async () => {
+            const p = tablePage();
+            await type(p, 'ranun');
+            await enter(p);
+
+            await type(p, 'ranunc');
+
+            expect(p.els.artefactSearchCount.textContent).toBe('2 matches');
+        });
+
+        it('starts again when the current cell no longer matches', async () => {
+            const p = tablePage();
+            await type(p, 'ranun');
+            await enter(p);
+            await enter(p);
+            p.view.setSearch = vi.fn(() => [cells[0]]); // the second cell was edited
+
+            await p.context.rerunArtefactSearch();
+
+            expect(p.els.artefactSearchCount.textContent).toBe('1 match');
+        });
+    });
+
+    it('says what it searches: the table on the Table tab, artefacts elsewhere', async () => {
+        const p = tablePage();
+        p.context.openArtefactSearch();
+        expect(p.els.artefactSearchInput.placeholder).toBe('Search table');
+        expect(p.els.artefactSearchInput['aria-label']).toBe('Search table');
+
+        p.tab = {kind: 'node'};
+        await p.context.rerunSearchOnTabChange(); // nothing typed yet, but the words must follow the tab
+        expect(p.els.artefactSearchInput.placeholder).toBe('Search artefacts');
+        expect(p.els.artefactSearchInput['aria-label']).toBe('Search artefacts');
+    });
+});
+
