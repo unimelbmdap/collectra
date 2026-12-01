@@ -6,7 +6,7 @@ const {
 } = require('../collectra/gui/tableView.js');
 
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
-const gridEl = () => ({ addEventListener() {}, removeEventListener() {} });
+const gridEl = () => ({ addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [] });
 
 describe('tableColumnDefs', () => {
     it('pins the file name and makes one text column per artefact label', () => {
@@ -14,7 +14,38 @@ describe('tableColumnDefs', () => {
 
         expect(defs.map((d) => d.field)).toEqual(['name', 'title', 'body.text']);
         expect(defs[0]).toMatchObject({ headerName: 'File', pinned: 'left' });
-        expect(defs[2]).toMatchObject({ headerName: 'BODY.TEXT', tooltipField: 'body.text' });
+        expect(defs[2]).toMatchObject({ headerName: 'BODY.TEXT' });
+    });
+
+    describe('cells that hold text but cannot be edited', () => {
+        const severalTexts = { __locked: { title: { kind: 'several', count: 2 } }, title: 'a | b' };
+        const cutText = { __locked: { title: { kind: 'cut' } }, title: 'xxxx…' };
+        const params = (data) => ({ data, value: data && data.title, colDef: { field: 'title' } });
+        const title = () => tableColumnDefs(['title'], (label) => label.toUpperCase())[1];
+
+        it('are marked, and only those', () => {
+            const rule = title().cellClassRules['table-cell-locked'];
+
+            expect(rule(params(severalTexts))).toBe(true);
+            expect(rule(params(cutText))).toBe(true);
+            expect(rule(params({ title: 'free', __editable: ['title'] }))).toBe(false);
+            expect(rule(params({ name: 'blank page' }))).toBe(false);
+            expect(rule({ data: undefined, colDef: { field: 'title' } })).toBe(false);
+        });
+
+        it('say why in the tooltip, and where to edit', () => {
+            const tip = title().tooltipValueGetter;
+
+            expect(tip(params(severalTexts))).toBe('This cell holds 2 texts. Edit them on the TITLE tab.');
+            expect(tip(params(cutText))).toBe('This text is too long to edit here. Edit it on the TITLE tab.');
+        });
+
+        it('keep the text as the tooltip for any other cell', () => {
+            const tip = title().tooltipValueGetter;
+
+            expect(tip(params({ title: 'plain', __editable: ['title'] }))).toBe('plain');
+            expect(tip(params({ name: 'blank page' }))).toBeUndefined();
+        });
     });
 
     it('adds match classes that follow the context', () => {
@@ -180,6 +211,54 @@ describe('createTableView', () => {
         expect(lib.nodes[1].selected).toBe(true);
         expect(onSelect.calls).toEqual([[1]]);
         vi.useRealTimers();
+    });
+});
+
+// A cell element as the grid draws it: its column, and the index of the row around it.
+function cellElement(row, colId) {
+    const classes = new Set();
+    return {
+        classes,
+        classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+        getAttribute: (name) => (name === 'col-id' ? colId : null),
+        closest: () => ({ getAttribute: () => String(row) }),
+    };
+}
+
+describe('the selected range', () => {
+    const data = { columns: ['title'], rows: [{ index: 0, name: 'a', title: 'A' }, { index: 1, name: 'b', title: 'B' }] };
+    const shown = () => [[0, 'name'], [0, 'title'], [1, 'name'], [1, 'title']].map(([row, col]) => cellElement(row, col));
+    const inRange = (cells) => cells.map((cell) => cell.classes.has('table-cell-in-range'));
+    const open = (cells) => {
+        const lib = fakeGridLib();
+        const view = createTableView({ gridEl: { ...gridEl(), querySelectorAll: () => cells }, agGridLib: lib, onSelect: jest_fn() });
+        view.setData(data, 0);
+        return { lib, view };
+    };
+
+    it('is painted on the cells already shown, without redrawing any of them', () => {
+        // A redraw replaces the text under the pointer, and the browser then drops the click.
+        const cells = shown();
+        const { lib, view } = open(cells);
+        const redraws = lib.api.refreshCells.calls.length;
+
+        view.setRange({ anchor: { row: 0, col: 1 }, focus: { row: 1, col: 1 } });
+
+        expect(inRange(cells)).toEqual([false, true, false, true]);
+        expect(lib.api.refreshCells.calls.length).toBe(redraws);
+    });
+
+    it('moves when a new range is made, and goes when there is none', () => {
+        const cells = shown();
+        const { view } = open(cells);
+        view.setRange({ anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } });
+        expect(inRange(cells)).toEqual([true, false, false, false]);
+
+        view.setRange({ anchor: { row: 1, col: 0 }, focus: { row: 1, col: 1 } });
+        expect(inRange(cells)).toEqual([false, false, true, true]);
+
+        view.setRange(null);
+        expect(inRange(cells)).toEqual([false, false, false, false]);
     });
 });
 

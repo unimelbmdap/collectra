@@ -14,15 +14,28 @@ function tableColumnDefs(columns, humanize, ctx = {}) {
         ...columns.map((label) => ({
             field: label,
             headerName: humanize(label),
-            tooltipField: label,
+            tooltipValueGetter: (params) => cellTooltip(params, label, humanize(label)),
             flex: 1,
             minWidth: 180,
             cellClass: 'table-text-cell',
-            cellClassRules: cellClasses(ctx),
+            cellClassRules: { ...cellClasses(ctx), 'table-cell-locked': (params) => !!lockedReason(params.data, label) },
             editable: ctx.isEditable ? (params) => ctx.isEditable(params.data, label) : false,
             cellEditorSelector: cellEditorFor,
         })),
     ];
+}
+
+// Why a cell with text cannot be edited, or undefined: {kind: 'several', count} or {kind: 'cut'}.
+function lockedReason(data, label) {
+    return data && data.__locked ? data.__locked[label] : undefined;
+}
+
+// The tooltip: the reason when the cell is locked, else the text itself.
+function cellTooltip(params, label, header) {
+    const why = lockedReason(params.data, label);
+    if (why && why.kind === 'several') return `This cell holds ${why.count} texts. Edit them on the ${header} tab.`;
+    if (why) return `This text is too long to edit here. Edit it on the ${header} tab.`;
+    return params.value == null || params.value === '' ? undefined : params.value;
 }
 
 // Text is edited in the cell itself. A single-line input would drop the line
@@ -211,9 +224,21 @@ function createTableView({
         });
     };
 
+    // Paints the range on the cells shown, without redrawing them. A redraw
+    // replaces the text under the pointer, and the browser then drops the click.
+    const paintRange = () => {
+        const bounds = rangeBounds(range);
+        const ids = columns().map((column) => column.getColId());
+        gridEl.querySelectorAll('.ag-cell').forEach((cell) => {
+            const row = Number(cell.closest('.ag-row').getAttribute('row-index'));
+            const col = ids.indexOf(cell.getAttribute('col-id'));
+            const inside = !!bounds && row >= bounds.r1 && row <= bounds.r2 && col >= bounds.c1 && col <= bounds.c2;
+            cell.classList.toggle('table-cell-in-range', inside);
+        });
+    };
     const setRange = (next) => {
         range = next;
-        api.refreshCells({ force: true });
+        paintRange();
     };
     const cellAt = (event) => ({ row: event.node.rowIndex, col: columns().indexOf(event.column) });
     const isRangeSingle = () => {
