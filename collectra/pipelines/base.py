@@ -573,8 +573,17 @@ class Pipeline(LenientAttributes, BaseModel):
                 artefact_types,
                 key=lambda type_: len(type_.mro()),
             )
-            artefacts[node.name] = artefact_type.cli_commands(node, self.ext)
+            commands = artefact_type.cli_commands(node, self.ext)
+            commands.description = self._artefact_description(node, artefact_type)
+            artefacts[node.name] = commands
         return artefacts
+
+    def _artefact_description(self, node, artefact_type: type) -> str:
+        """What --help says about an artefact: its type and the tasks that make it."""
+        tasks = [task.name for task in self.node_manager.get_parents_task(node)]
+        if not tasks:
+            return f"Input {artefact_type.__name__}"
+        return f"{artefact_type.__name__} made by {' and '.join(tasks)}"
 
     def task(self, task_name: str) -> dict:
         """Get a task from the workflow by name.
