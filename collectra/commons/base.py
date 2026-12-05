@@ -33,6 +33,8 @@ class TaskContext(BaseModel):
         render: Whether to render workflow visualizations.
         file_path: Current file being processed.
         single_run: Whether to stop after first task execution.
+        batch_api: Send model prompts through the provider's batch API, at
+            batch prices, for tasks that can.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -42,6 +44,7 @@ class TaskContext(BaseModel):
     render: bool = False
     file_path: Path | None = None
     single_run: bool = False
+    batch_api: bool = False
 
 
 class EntityMixin:

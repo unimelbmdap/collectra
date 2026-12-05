@@ -9,6 +9,9 @@ The model is named as ``provider:model`` (``anthropic:claude-sonnet-5-5``,
 ``openai:gpt-5``, ``ollama:qwen2.5vl:7b``...). A bare name such as
 ``claude-sonnet-5-5`` still works for the main hosted providers.
 
+With ``batch`` (or a run's ``--batch``), the prompts go through the provider's
+batch API (Anthropic, OpenAI, Gemini), at about half the price.
+
 Classes:
     LLM: Task for Large Language Model inference operations
 """
@@ -22,13 +25,17 @@ import os
 import re
 import threading
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import cached_property
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
 import yaml
+from cappa import Arg
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, create_model, field_validator
 
+from collectra.cli import command
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.images import Image
 from collectra.types.texts import Text
@@ -45,6 +52,11 @@ logger = get_logger(__name__)
 DEFAULT_SYSTEM = "You are a helpful assistant."
 # How often the model may be asked to correct an answer that does not fit.
 RETRIES = 3
+# With the batch API: files gathered for one batch, how long a request waits
+# for others to join its batch, and how soon a submitted batch is first checked.
+BATCH_API_FILES = 1000
+BATCH_MAX_WAIT = timedelta(seconds=10)
+BATCH_POLL_INTERVAL = timedelta(seconds=30)
 
 # Bare model names that still work, by the provider that serves them.
 PROVIDERS = (
@@ -77,6 +89,10 @@ class StructuredOutputUnsupported(LLMSetupError):
 
 class ToolCallingUnsupported(LLMSetupError):
     """The model cannot call tools, which a task with ``tools`` needs."""
+
+
+class BatchAPIUnsupported(LLMSetupError):
+    """The model has no batch API, which a task with ``batch`` needs."""
 
 
 def model_id(model: str) -> str:
@@ -167,6 +183,10 @@ class LLM(TextOutputTask):
             the first image is cached too, so it is reused across pages.
         batch_size (int): Number of prompts sent to the model concurrently when
             the pipeline prefetches many files at once. 1 disables batching.
+        batch (bool): Send the prompts through the provider's batch API, at
+            about half the price; results can take up to a day. Files are
+            gathered ``BATCH_API_FILES`` at a time (or ``batch_size``, if
+            larger) and sent as one batch. ``--batch`` turns this on for a run.
         output: One node name, or several. With several, the model answers in
             structured form: one string field per node, named after the node,
             and every node gets a Text (empty when the model found nothing).
@@ -192,6 +212,7 @@ class LLM(TextOutputTask):
         self.cache = bool(kwargs.get("cache", True))
         self.model = model
         self.batch_size = int(self.batch_size)  # the Task base requires >= 1
+        self.batch = bool(kwargs.get("batch", False))
         self._prefetched: dict[str, list] = {}
         if len(self.output_names) != len(set(self.output_names)):
             raise ValueError(f"LLM task {name!r} lists the same output more than once")
@@ -303,6 +324,76 @@ class LLM(TextOutputTask):
             retries=RETRIES,
             # An answer ends the conversation, even with lookups in the same reply.
             end_strategy="early",
+        )
+
+    @property
+    def use_batch_api(self) -> bool:
+        """Whether prompts go through the batch API: the task or the run asked."""
+        return self.batch or self.context.batch_api
+
+    def files_per_batch(self, batch_api: bool = False) -> int:
+        """With the batch API, a large share of the run's files go in one batch."""
+        if self.batch or batch_api:
+            return max(self.batch_size, BATCH_API_FILES)
+        return self.batch_size
+
+    @command(name="run")
+    def cli_run(
+        self,
+        inputs: list[str],
+        output: Path | None = None,
+        verbose: bool = False,
+        usage: bool = False,
+        render: bool = False,
+        force: Annotated[
+            bool,
+            Arg(
+                help="Rerun tasks whose outputs already exist, replacing those outputs. By default such tasks are skipped."
+            ),
+        ] = False,
+        batch_size: Annotated[
+            int | None,
+            Arg(
+                help="Prompts to send to the model at once. Omit to keep the task's own setting."
+            ),
+        ] = None,
+        batch: Annotated[
+            bool,
+            Arg(
+                help="Send the prompts through the provider's batch API: about half the price, but results can take up to a day."
+            ),
+        ] = False,
+    ) -> None:
+        """Run this task for the supplied input files."""
+        self._run_from_cli(
+            inputs,
+            batch_size=batch_size,
+            output=output,
+            verbose=verbose,
+            usage=usage,
+            render=render,
+            force=force,
+            batch=batch,
+        )
+
+    def _check_batch_api(self) -> None:
+        """Refuse to run at full price when batch prices were asked for."""
+        if self.llm.batch_max_requests is None:
+            raise BatchAPIUnsupported(
+                f"LLM task {self.name!r} is set to use the batch API, but model "
+                f"{self.model!r} does not have one. Batch APIs are offered for "
+                "anthropic:, openai: and google: models. Use one of those, or run "
+                "without batch."
+            )
+
+    def _batching(self):
+        """The capability that sends the task's model requests in batches."""
+        from pydantic_ai.capabilities import BatchModelRequests
+
+        return BatchModelRequests(
+            max_requests=self.llm.batch_max_requests,
+            max_wait=BATCH_MAX_WAIT,
+            poll_interval=BATCH_POLL_INTERVAL,
         )
 
     def validate_resources(self, resources: dict[str, Any]) -> None:
@@ -440,8 +531,11 @@ class LLM(TextOutputTask):
 
     # --- asking the model -------------------------------------------------------------
 
-    async def _ask(self, content: list[dict]):
-        """One conversation with the model for ``content``; its run result."""
+    async def _ask(self, content: list[dict], capabilities: list | None = None):
+        """One conversation with the model for ``content``; its run result.
+
+        ``capabilities`` are added to the run, such as batching its requests.
+        """
         from pydantic_ai import UsageLimits
         from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
 
@@ -450,7 +544,10 @@ class LLM(TextOutputTask):
         limits = UsageLimits(request_limit=self.max_tool_calls + 3)
         try:
             return await self.agent.run(
-                self._user_content(content), deps=lookups, usage_limits=limits
+                self._user_content(content),
+                deps=lookups,
+                usage_limits=limits,
+                capabilities=capabilities,
             )
         except UsageLimitExceeded as error:
             raise RuntimeError(
@@ -464,7 +561,17 @@ class LLM(TextOutputTask):
             ) from error
 
     async def _ask_all(self, contents: list[list[dict]]) -> list:
-        """Ask for every prompt, ``batch_size`` at a time; failures are returned."""
+        """Ask for every prompt, ``batch_size`` at a time; failures are returned.
+
+        With the batch API every prompt is asked at once: started together, the
+        requests share one batch, and its responses come back at batch prices.
+        """
+        if self.use_batch_api:
+            async with self._batching() as batching:
+                return await asyncio.gather(
+                    *(self._ask(c, capabilities=[batching]) for c in contents),
+                    return_exceptions=True,
+                )
         slots = asyncio.Semaphore(self.batch_size)
 
         async def one(content):
@@ -496,6 +603,8 @@ class LLM(TextOutputTask):
         if not prompts:
             return
         self.agent  # a setup problem is raised now, not logged for every prompt
+        if self.use_batch_api:
+            self._check_batch_api()
         results = _run(self._ask_all([content for _, content in prompts]))
         for (key, _), result in zip(prompts, results):
             if isinstance(result, Exception):
@@ -564,6 +673,9 @@ class LLM(TextOutputTask):
         """
         if response is None:
             self.agent  # a setup problem is raised here, in the caller's thread
+            if self.use_batch_api:
+                # Not prefetched, or failed in its batch: asked again live.
+                self._check_batch_api()
             response = _run(self._ask(self.messages[1]))
         self._record_usage(response.usage)
         if self.is_structured:

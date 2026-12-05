@@ -203,6 +203,8 @@ class Pipeline(LenientAttributes, BaseModel):
     # The environment variables the user stores for this pipeline.
     _env: PipelineEnv | None = PrivateAttr(default=None)
     _usage: UsageLedger = PrivateAttr(default_factory=UsageLedger)
+    # Whether the current run sends model prompts through batch APIs.
+    _batch_api: bool = PrivateAttr(default=False)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -336,6 +338,12 @@ class Pipeline(LenientAttributes, BaseModel):
                 help="Rerun tasks whose outputs already exist, replacing those outputs. By default such tasks are skipped."
             ),
         ] = False,
+        batch: Annotated[
+            bool,
+            Arg(
+                help="Send model prompts through the provider's batch API: about half the price, but results can take up to a day."
+            ),
+        ] = False,
     ) -> None:
         """Run the complete pipeline or start at a named task."""
         from collectra.logger import setup_logging
@@ -354,6 +362,7 @@ class Pipeline(LenientAttributes, BaseModel):
             usage=usage,
             render=render,
             force=force,
+            batch=batch,
         )
         self.usage.print_summary()
 
@@ -607,6 +616,7 @@ class Pipeline(LenientAttributes, BaseModel):
                 - render: Whether to render workflow visualization.
                 - force: Rerun tasks whose outputs already exist.
                 - output: Output directory for results.
+                - batch: Send model prompts through providers' batch APIs.
         """
         self._outcomes = defaultdict(dict)
         self._run_errors = []
@@ -616,10 +626,13 @@ class Pipeline(LenientAttributes, BaseModel):
             starting_nodes = self._get_starting_nodes(task_name)
             run_options = self._extract_run_options(kwargs)
             run_options["usage_ledger"] = self._usage
+            self._batch_api = run_options["batch"]
             self._process_files(starting_nodes, run_options)
         except Exception as e:
             logger.error("Workflow run failed: %s", e, exc_info=True)
             self._run_errors.append(("", f"{type(e).__name__}: {e}"))
+        finally:
+            self._batch_api = False
 
     def _ensure_workflow_connected(self):
         """Ensure the workflow graph is connected before execution.
@@ -668,6 +681,7 @@ class Pipeline(LenientAttributes, BaseModel):
             "render": kwargs.pop("render", False),
             "force": kwargs.pop("force", False),
             "output": kwargs.pop("output", None),
+            "batch": kwargs.pop("batch", False),
             # Tasks to rerun as if forced, and a check made before each task
             # starts that stops the run when it returns True.
             "rerun": set(kwargs.pop("rerun", set())),
@@ -712,8 +726,8 @@ class Pipeline(LenientAttributes, BaseModel):
     def _process_files(self, starting_nodes: list[TaskNode], options: dict):
         """Process each file in the workflow.
 
-        Files are processed in chunks sized to the largest ``batch_size`` of any
-        task that can batch its work, so those tasks see a whole chunk at once.
+        Files are processed in chunks sized to the largest ``files_per_batch`` of
+        any task that can batch its work, so those tasks see a whole chunk at once.
 
         Args:
             starting_nodes: List of nodes to start execution from.
@@ -723,7 +737,9 @@ class Pipeline(LenientAttributes, BaseModel):
         self._failures = []
         downstream = {} if options["single"] else self._batchable_tasks(starting_nodes)
         batch_size = self._starting_batch_size(starting_nodes)
-        batch_size = max([batch_size, *(t.batch_size for t in downstream.values())])
+        batch_size = max(
+            [batch_size, *(self._files_per_batch(t) for t in downstream.values())]
+        )
         overall = (
             Progress(
                 SpinnerColumn(),
@@ -817,7 +833,7 @@ class Pipeline(LenientAttributes, BaseModel):
                 node.name
                 for _, nodes in stage
                 for node in nodes
-                if node.get_task().batch_size > 1
+                if self._files_per_batch(node.get_task()) > 1
             }
         )
         if names:
@@ -830,10 +846,14 @@ class Pipeline(LenientAttributes, BaseModel):
     def _task_nodes_by_name(self, tasks: dict[str, Task]) -> list[TaskNode]:
         return [self.node_manager.resolve_node(name) for name in tasks]
 
+    def _files_per_batch(self, task: Task) -> int:
+        """Files to gather for one ``prefetch`` of ``task`` in this run."""
+        return task.files_per_batch(self._batch_api)
+
     def _starting_batch_size(self, starting_nodes: list[TaskNode]) -> int:
         """Number of files to run through the starting tasks per batch."""
         sizes = [
-            int(getattr(node.get_task(), "batch_size", 1) or 1)
+            self._files_per_batch(node.get_task())
             for node in starting_nodes
             if isinstance(node, TaskNode)
         ]
@@ -856,7 +876,7 @@ class Pipeline(LenientAttributes, BaseModel):
             task = node.get_task()
             if (
                 isinstance(task, Task)
-                and task.batch_size > 1
+                and self._files_per_batch(task) > 1
                 and type(task).prefetch is not Task.prefetch
             ):
                 found[node.name] = task
@@ -875,7 +895,7 @@ class Pipeline(LenientAttributes, BaseModel):
                 self._setup_file(nodes, file_path, options)
                 for node in nodes:
                     task = node.get_task()
-                    if not isinstance(task, Task) or task.batch_size <= 1:
+                    if not isinstance(task, Task) or self._files_per_batch(task) <= 1:
                         continue
                     forced = options["force"] or node.name in options["rerun"]
                     if not forced and self._has_output(node):
@@ -934,6 +954,7 @@ class Pipeline(LenientAttributes, BaseModel):
             # relative to the caller's folder would point somewhere else.
             file_path=Path(value).resolve(),
             single_run=options["single"],
+            batch_api=options.get("batch", False),
         )
 
         # Set context for all tasks

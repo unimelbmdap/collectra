@@ -64,6 +64,9 @@ class Scripted(FunctionModel):
     A reply that is an exception is raised. ``delay`` makes each request take
     that long, so concurrent requests overlap; ``most_at_once`` records how many
     were ever in flight together.
+
+    Its batch API runs a batch as soon as it is created; ``batches`` records the
+    size of each one. ``batch_api=False`` stands in for a model without one.
     """
 
     def __init__(
@@ -73,6 +76,7 @@ class Scripted(FunctionModel):
         respond: Callable[[list], Any] | None = None,
         supports_tools: bool = True,
         delay: float = 0.0,
+        batch_api: bool = True,
     ):
         self.replies = list(replies or [])
         self.reply = reply
@@ -82,6 +86,8 @@ class Scripted(FunctionModel):
         self.delay = delay
         self.in_flight = 0
         self.most_at_once = 0
+        self.batch_api = batch_api
+        self.batches: list[int] = []
         super().__init__(
             self._respond,
             model_name="scripted",
@@ -111,6 +117,14 @@ class Scripted(FunctionModel):
         if isinstance(value, dict):
             return submit(**value)
         return value
+
+    @property
+    def batch_max_requests(self) -> int | None:
+        return super().batch_max_requests if self.batch_api else None
+
+    async def batch_create(self, requests):
+        self.batches.append(len(requests))
+        return await super().batch_create(requests)
 
     @property
     def function_tools(self) -> list[list[str]]:

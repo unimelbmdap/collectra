@@ -152,6 +152,14 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
     def clear_prefetch(self) -> None:
         """Discard anything cached by ``prefetch``."""
 
+    def files_per_batch(self, batch_api: bool = False) -> int:
+        """How many files the pipeline gathers for one ``prefetch``.
+
+        ``batch_api`` says the run asked for providers' batch APIs; tasks that
+        can use one take more files at a time then.
+        """
+        return self.batch_size
+
     def get_output_name(self) -> str:
         name = (
             f"{self.get_name()}_output"
@@ -193,22 +201,27 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
         ] = None,
     ) -> None:
         """Run this task for the supplied input files."""
+        self._run_from_cli(
+            inputs,
+            batch_size=batch_size,
+            output=output,
+            verbose=verbose,
+            usage=usage,
+            render=render,
+            force=force,
+        )
+
+    def _run_from_cli(
+        self, inputs: list[str], batch_size: int | None = None, **options
+    ) -> None:
+        """Run this task alone through its pipeline, with the run ``options``."""
         if batch_size is not None:
             if batch_size < 1:
                 raise ValueError("--batch-size must be at least 1")
             self.batch_size = batch_size
         if self.pipeline is None:
             raise RuntimeError(f"Task {self.name!r} is not attached to a pipeline")
-        self.pipeline.cli_run(
-            inputs,
-            task=self.name,
-            output=output,
-            single=True,
-            verbose=verbose,
-            usage=usage,
-            render=render,
-            force=force,
-        )
+        self.pipeline.cli_run(inputs, task=self.name, single=True, **options)
 
 
 class TaskNode(Node):
