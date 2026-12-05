@@ -2,10 +2,11 @@ const { Tab, Panel } = require('../collectra/gui/panelSystem.js');
 const { serializeArrangement, restorePanelTabs } = require('../collectra/gui/arrangement.js');
 const {
     tableColumnDefs, tableRowIndex, createTableView, cellEditorFor, parseClipboard, formatClipboard, rangeBounds, pasteTargets,
+    findTableMatches,
 } = require('../collectra/gui/tableView.js');
 
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
-const gridEl = () => ({ addEventListener() {}, removeEventListener() {} });
+const gridEl = () => ({ addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [] });
 
 describe('tableColumnDefs', () => {
     it('pins the file name and makes one text column per artefact label', () => {
@@ -13,7 +14,89 @@ describe('tableColumnDefs', () => {
 
         expect(defs.map((d) => d.field)).toEqual(['name', 'title', 'body.text']);
         expect(defs[0]).toMatchObject({ headerName: 'File', pinned: 'left' });
-        expect(defs[2]).toMatchObject({ headerName: 'BODY.TEXT', tooltipField: 'body.text' });
+        expect(defs[2]).toMatchObject({ headerName: 'BODY.TEXT' });
+    });
+
+    describe('cells that hold text but cannot be edited', () => {
+        const severalTexts = { __locked: { title: { kind: 'several', count: 2 } }, title: 'a | b' };
+        const cutText = { __locked: { title: { kind: 'cut' } }, title: 'xxxx…' };
+        const params = (data) => ({ data, value: data && data.title, colDef: { field: 'title' } });
+        const title = () => tableColumnDefs(['title'], (label) => label.toUpperCase())[1];
+
+        it('are marked, and only those', () => {
+            const rule = title().cellClassRules['table-cell-locked'];
+
+            expect(rule(params(severalTexts))).toBe(true);
+            expect(rule(params(cutText))).toBe(true);
+            expect(rule(params({ title: 'free', __editable: ['title'] }))).toBe(false);
+            expect(rule(params({ name: 'blank page' }))).toBe(false);
+            expect(rule({ data: undefined, colDef: { field: 'title' } })).toBe(false);
+        });
+
+        it('say why in the tooltip, and where to edit', () => {
+            const tip = title().tooltipValueGetter;
+
+            expect(tip(params(severalTexts))).toBe('This cell holds 2 texts. Edit them on the TITLE tab.');
+            expect(tip(params(cutText))).toBe('This text is too long to edit here. Edit it on the TITLE tab.');
+        });
+
+        it('keep the text as the tooltip for any other cell', () => {
+            const tip = title().tooltipValueGetter;
+
+            expect(tip(params({ title: 'plain', __editable: ['title'] }))).toBe('plain');
+            expect(tip(params({ name: 'blank page' }))).toBeUndefined();
+        });
+    });
+
+    it('adds match classes that follow the context', () => {
+        const defs = tableColumnDefs(['title'], (label) => label, { isMatch: () => true, isCurrentMatch: () => false });
+
+        expect(defs[1].cellClassRules['table-cell-match']({})).toBe(true);
+        expect(defs[1].cellClassRules['table-cell-match-current']({})).toBe(false);
+    });
+});
+
+describe('findTableMatches', () => {
+    const rows = [
+        { index: 0, name: 'a', title: 'Ranunculus', note: 'x' },
+        { index: 1, name: 'b', title: 'x', note: 'RANUNCULUS sp.' },
+    ];
+
+    it('finds a case-insensitive substring in text columns, row by row then column by column', () => {
+        expect(findTableMatches(rows, ['title', 'note'], 'ranun')).toEqual([
+            { index: 0, label: 'title' },
+            { index: 1, label: 'note' },
+        ]);
+    });
+
+    it('ignores the File column', () => {
+        expect(findTableMatches([{ index: 0, name: 'ranunculus.jpg', title: 'x' }], ['title'], 'ranun')).toEqual([]);
+    });
+
+    it('skips null, undefined and non-string cells without throwing', () => {
+        const odd = [{ index: 0, a: null }, { index: 1, a: undefined }, { index: 2, a: 42 }, { index: 3 }];
+        expect(findTableMatches(odd, ['a'], '4')).toEqual([]);
+    });
+
+    it('treats regex characters literally', () => {
+        const one = [{ index: 0, a: 'a(b.c' }];
+        expect(findTableMatches(one, ['a'], '(')).toHaveLength(1);
+        expect(findTableMatches(one, ['a'], 'b.c')).toHaveLength(1);
+        expect(findTableMatches(one, ['a'], 'a.c')).toEqual([]);
+    });
+
+    it('returns nothing for an empty or whitespace query', () => {
+        expect(findTableMatches(rows, ['title'], '')).toEqual([]);
+        expect(findTableMatches(rows, ['title'], '   ')).toEqual([]);
+    });
+
+    it('trims the query', () => {
+        const one = [{ index: 0, a: 'Ranunculus ? NDM 148.' }];
+        expect(findTableMatches(one, ['a'], '  ndm ')).toEqual([{ index: 0, label: 'a' }]);
+    });
+
+    it('finds columns whose label contains a dot', () => {
+        expect(findTableMatches([{ index: 3, 'body.text': 'hello' }], ['body.text'], 'ell')).toEqual([{ index: 3, label: 'body.text' }]);
     });
 });
 
@@ -36,9 +119,9 @@ function fakeGridLib() {
             setGridOption: (name, value) => {
                 options[name] = value;
                 if (name === 'rowData') {
-                    lib.nodes = value.map((data) => {
+                    lib.nodes = value.map((data, position) => {
                         const node = {
-                            data, selected: false, rowIndex: lib.nodes.length, isSelected: () => node.selected,
+                            data, selected: false, rowIndex: position, isSelected: () => node.selected,
                             setData: (newData) => { node.data = newData; },
                         };
                         node.setSelected = (flag) => {
@@ -54,6 +137,8 @@ function fakeGridLib() {
             getDisplayedRowCount: () => lib.nodes.length,
             refreshCells: jest_fn(),
             ensureNodeVisible: jest_fn(),
+            ensureIndexVisible: jest_fn(),
+            ensureColumnVisible: jest_fn(),
             getDisplayedRowAtIndex: (i) => lib.nodes[i],
             destroy: jest_fn(),
         };
@@ -126,6 +211,147 @@ describe('createTableView', () => {
         expect(lib.nodes[1].selected).toBe(true);
         expect(onSelect.calls).toEqual([[1]]);
         vi.useRealTimers();
+    });
+});
+
+// A cell element as the grid draws it: its column, and the index of the row around it.
+function cellElement(row, colId) {
+    const classes = new Set();
+    return {
+        classes,
+        classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+        getAttribute: (name) => (name === 'col-id' ? colId : null),
+        closest: () => ({ getAttribute: () => String(row) }),
+    };
+}
+
+describe('the selected range', () => {
+    const data = { columns: ['title'], rows: [{ index: 0, name: 'a', title: 'A' }, { index: 1, name: 'b', title: 'B' }] };
+    const shown = () => [[0, 'name'], [0, 'title'], [1, 'name'], [1, 'title']].map(([row, col]) => cellElement(row, col));
+    const inRange = (cells) => cells.map((cell) => cell.classes.has('table-cell-in-range'));
+    const open = (cells) => {
+        const lib = fakeGridLib();
+        const view = createTableView({ gridEl: { ...gridEl(), querySelectorAll: () => cells }, agGridLib: lib, onSelect: jest_fn() });
+        view.setData(data, 0);
+        return { lib, view };
+    };
+
+    it('is painted on the cells already shown, without redrawing any of them', () => {
+        // A redraw replaces the text under the pointer, and the browser then drops the click.
+        const cells = shown();
+        const { lib, view } = open(cells);
+        const redraws = lib.api.refreshCells.calls.length;
+
+        view.setRange({ anchor: { row: 0, col: 1 }, focus: { row: 1, col: 1 } });
+
+        expect(inRange(cells)).toEqual([false, true, false, true]);
+        expect(lib.api.refreshCells.calls.length).toBe(redraws);
+    });
+
+    it('moves when a new range is made, and goes when there is none', () => {
+        const cells = shown();
+        const { view } = open(cells);
+        view.setRange({ anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } });
+        expect(inRange(cells)).toEqual([true, false, false, false]);
+
+        view.setRange({ anchor: { row: 1, col: 0 }, focus: { row: 1, col: 1 } });
+        expect(inRange(cells)).toEqual([false, false, true, true]);
+
+        view.setRange(null);
+        expect(inRange(cells)).toEqual([false, false, false, false]);
+    });
+});
+
+describe('searching the table', () => {
+    const data = { columns: ['title'], rows: [{ index: 0, name: 'a', title: 'A' }, { index: 1, name: 'b', title: 'B' }] };
+    const cell = (index) => ({ data: { index }, colDef: { field: 'title' } });
+    const rules = (lib) => lib.options.columnDefs[1].cellClassRules;
+    const open = (extra = {}) => {
+        const lib = fakeGridLib();
+        const onSelect = jest_fn();
+        const view = createTableView({ gridEl: gridEl(), agGridLib: lib, onSelect, ...extra });
+        view.setData(data, 0);
+        lib.flush();
+        return { lib, view, onSelect };
+    };
+
+    it('returns the matches and refreshes the cells', () => {
+        const { lib, view } = open();
+        const before = lib.api.refreshCells.calls.length;
+
+        expect(view.setSearch('b')).toEqual([{ index: 1, label: 'title' }]);
+        expect(lib.api.refreshCells.calls.length).toBeGreaterThan(before);
+    });
+
+    it('marks only the matching cells, and the current one once it is shown', () => {
+        const { lib, view } = open();
+        view.setSearch('b');
+
+        expect(rules(lib)['table-cell-match'](cell(1))).toBe(true);
+        expect(rules(lib)['table-cell-match'](cell(0))).toBe(false);
+        expect(rules(lib)['table-cell-match-current'](cell(1))).toBe(false);
+
+        view.showMatch(0);
+        expect(rules(lib)['table-cell-match-current'](cell(1))).toBe(true);
+    });
+
+    it('scrolls to the row and column without selecting it', () => {
+        const { lib, view, onSelect } = open();
+        view.setSearch('b');
+
+        view.showMatch(0);
+        lib.flush();
+
+        expect(lib.api.ensureIndexVisible.calls.at(-1)[0]).toBe(1);
+        expect(lib.api.ensureColumnVisible.calls.at(-1)[0]).toBe('title');
+        expect(onSelect.calls).toEqual([]);
+    });
+
+    it('marks the match without scrolling when asked not to', () => {
+        const { lib, view } = open();
+        view.setSearch('b');
+
+        view.showMatch(0, false);
+
+        expect(rules(lib)['table-cell-match-current'](cell(1))).toBe(true);
+        expect(lib.api.ensureIndexVisible.calls).toEqual([]);
+        expect(lib.api.ensureColumnVisible.calls).toEqual([]);
+    });
+
+    it('ignores a position with no match', () => {
+        const { lib, view } = open();
+        view.setSearch('b');
+
+        view.showMatch(5);
+        view.showMatch(-1);
+
+        expect(lib.api.ensureIndexVisible.calls).toEqual([]);
+        expect(rules(lib)['table-cell-match-current'](cell(1))).toBe(false);
+    });
+
+    it('clears the matches for an empty query', () => {
+        const { lib, view } = open();
+        view.setSearch('b');
+
+        expect(view.setSearch('')).toEqual([]);
+        expect(rules(lib)['table-cell-match'](cell(1))).toBe(false);
+    });
+
+    it('searches the text as it was edited, not as it was loaded', () => {
+        const { lib, view } = open();
+        lib.nodes[1].setData({ index: 1, name: 'b', title: 'edited' }); // a saved edit
+
+        expect(view.setSearch('edited')).toEqual([{ index: 1, label: 'title' }]);
+        expect(view.setSearch('b')).toEqual([]);
+    });
+
+    it('drops matches left from before when the data is replaced', () => {
+        const { lib, view } = open();
+        view.setSearch('b');
+
+        view.setData(data, 0);
+
+        expect(rules(lib)['table-cell-match'](cell(1))).toBe(false);
     });
 });
 

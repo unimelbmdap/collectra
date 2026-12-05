@@ -2254,11 +2254,13 @@ class GUIBackend:
 
     def _page_text_cells(
         self, graph, directory: Path, limit: int
-    ) -> tuple[dict[str, str], list[str]]:
-        """The text of each text artefact on a page, by DAG label, and the
-        labels that can be edited from the table: those with exactly one
-        artefact, shown in full. A label with several artefacts has them
-        joined with " | "; each is cut at ``limit``."""
+    ) -> tuple[dict[str, str], list[str], dict[str, dict]]:
+        """The text of each text artefact on a page, by DAG label, the
+        labels that can be edited from the table (those with exactly one
+        artefact, shown in full), and why each other label with text cannot:
+        ``{"kind": "several", "count": n}`` or ``{"kind": "cut"}``. A label
+        with several artefacts has them joined with " | "; each is cut at
+        ``limit``."""
         from collectra.display import DisplayContext
 
         records = {
@@ -2272,6 +2274,7 @@ class GUIBackend:
         context = DisplayContext(records, directory, max_pixels=self._max_pixels)
         cells: dict[str, str] = {}
         editable = []
+        locked: dict[str, dict] = {}
         for label, node_ids in self._page_text_nodes(graph).items():
             values, whole = [], True
             for node_id in node_ids:
@@ -2295,9 +2298,13 @@ class GUIBackend:
             if not values:
                 continue
             cells[label] = " | ".join(values)
-            if whole and len(node_ids) == 1:
+            if len(node_ids) > 1:
+                locked[label] = {"kind": "several", "count": len(node_ids)}
+            elif whole:
                 editable.append(label)
-        return cells, editable
+            else:
+                locked[label] = {"kind": "cut"}
+        return cells, editable, locked
 
     def get_table_data(self, max_chars: int = 2000) -> dict:
         """
@@ -2306,8 +2313,9 @@ class GUIBackend:
         Returns:
             dict with 'columns' (the text artefact labels, in pipeline order)
             and 'rows': one per loaded folder, in sidebar order, each with
-            'index', 'name', the text of each label that page has, and
-            '__editable': the labels whose text set_table_cells can change.
+            'index', 'name', the text of each label that page has,
+            '__editable': the labels whose text set_table_cells can change, and
+            '__locked': why the other labels with text cannot be changed.
         """
         if not self._collectra_folders:
             return {"success": True, "columns": [], "rows": []}
@@ -2327,19 +2335,21 @@ class GUIBackend:
                     graph = CollectraGraph.from_collectra_file(
                         CollectraFile.from_data(Path(folder["path"]))
                     )
-                cells, editable = self._page_text_cells(
+                cells, editable, locked = self._page_text_cells(
                     graph, Path(folder["path"]), max_chars
                 )
             except Exception:
-                cells, editable = (
+                cells, editable, locked = (
                     {},
                     [],
+                    {},
                 )  # a folder that cannot be loaded is still a row
             for label, text in cells.items():
                 if label not in columns:
                     columns.append(label)  # made by hand, not in the pipeline
                 row[label] = text
             row["__editable"] = editable
+            row["__locked"] = locked
             rows.append(row)
         return {"success": True, "columns": columns, "rows": rows}
 

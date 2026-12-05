@@ -10,19 +10,32 @@
 // view) says which cells are in the selected range and which can be edited.
 function tableColumnDefs(columns, humanize, ctx = {}) {
     return [
-        { field: 'name', headerName: 'File', pinned: 'left', width: 200, minWidth: 120, cellClass: 'table-file-cell', cellClassRules: rangeClass(ctx) },
+        { field: 'name', headerName: 'File', pinned: 'left', width: 200, minWidth: 120, cellClass: 'table-file-cell', cellClassRules: cellClasses(ctx) },
         ...columns.map((label) => ({
             field: label,
             headerName: humanize(label),
-            tooltipField: label,
+            tooltipValueGetter: (params) => cellTooltip(params, label, humanize(label)),
             flex: 1,
             minWidth: 180,
             cellClass: 'table-text-cell',
-            cellClassRules: rangeClass(ctx),
+            cellClassRules: { ...cellClasses(ctx), 'table-cell-locked': (params) => !!lockedReason(params.data, label) },
             editable: ctx.isEditable ? (params) => ctx.isEditable(params.data, label) : false,
             cellEditorSelector: cellEditorFor,
         })),
     ];
+}
+
+// Why a cell with text cannot be edited, or undefined: {kind: 'several', count} or {kind: 'cut'}.
+function lockedReason(data, label) {
+    return data && data.__locked ? data.__locked[label] : undefined;
+}
+
+// The tooltip: the reason when the cell is locked, else the text itself.
+function cellTooltip(params, label, header) {
+    const why = lockedReason(params.data, label);
+    if (why && why.kind === 'several') return `This cell holds ${why.count} texts. Edit them on the ${header} tab.`;
+    if (why) return `This text is too long to edit here. Edit it on the ${header} tab.`;
+    return params.value == null || params.value === '' ? undefined : params.value;
 }
 
 // Text is edited in the cell itself. A single-line input would drop the line
@@ -39,8 +52,13 @@ function cellEditorFor(params) {
     return { component: 'agTextCellEditor', params: { maxLength: 1000000 } };
 }
 
-function rangeClass(ctx) {
-    return ctx.inRange ? { 'table-cell-in-range': (params) => ctx.inRange(params) } : {};
+// Classes from the range and the search.
+function cellClasses(ctx) {
+    const rules = {};
+    if (ctx.inRange) rules['table-cell-in-range'] = (params) => ctx.inRange(params);
+    if (ctx.isMatch) rules['table-cell-match'] = (params) => ctx.isMatch(params);
+    if (ctx.isCurrentMatch) rules['table-cell-match-current'] = (params) => ctx.isCurrentMatch(params);
+    return rules;
 }
 
 // The row for a page index, or null when there is none to select.
@@ -86,6 +104,22 @@ function parseClipboard(text) {
 function formatClipboard(rows) {
     const quote = (value) => (/[\t\n\r"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
     return rows.map((row) => row.map(quote).join('\t')).join('\n');
+}
+
+// Cells whose text contains query, as [{index, label}]. Not the File column.
+function findTableMatches(rows, columns, query) {
+    const needle = (query || '').trim().toLowerCase();
+    if (!needle) return [];
+    const matches = [];
+    for (const row of rows) {
+        for (const label of columns) {
+            const value = row[label];
+            if (typeof value === 'string' && value.toLowerCase().includes(needle)) {
+                matches.push({ index: row.index, label });
+            }
+        }
+    }
+    return matches;
 }
 
 // The corners of a range, whichever way it was dragged.
@@ -159,6 +193,12 @@ function createTableView({
     // after it is made, so a selection made from code is told apart by being
     // the current page, not by a flag around the call.
     let current = null;
+    // The search: text columns, matching cells, the one stepped to.
+    let textLabels = [];
+    let matches = [];
+    let matchKeys = new Set();
+    let currentMatchKey = null;
+    const cellKey = (index, label) => `${index}\u0000${label}`;
 
     const ctx = {
         isEditable: isEditableCell,
@@ -169,6 +209,8 @@ function createTableView({
             return params.node.rowIndex >= bounds.r1 && params.node.rowIndex <= bounds.r2
                 && col >= bounds.c1 && col <= bounds.c2;
         },
+        isMatch: (params) => !!params.data && matchKeys.has(cellKey(params.data.index, params.colDef.field)),
+        isCurrentMatch: (params) => !!params.data && currentMatchKey === cellKey(params.data.index, params.colDef.field),
     };
     const columns = () => api.getAllDisplayedColumns();
     const rowCount = () => api.getDisplayedRowCount();
@@ -182,9 +224,21 @@ function createTableView({
         });
     };
 
+    // Paints the range on the cells shown, without redrawing them. A redraw
+    // replaces the text under the pointer, and the browser then drops the click.
+    const paintRange = () => {
+        const bounds = rangeBounds(range);
+        const ids = columns().map((column) => column.getColId());
+        gridEl.querySelectorAll('.ag-cell').forEach((cell) => {
+            const row = Number(cell.closest('.ag-row').getAttribute('row-index'));
+            const col = ids.indexOf(cell.getAttribute('col-id'));
+            const inside = !!bounds && row >= bounds.r1 && row <= bounds.r2 && col >= bounds.c1 && col <= bounds.c2;
+            cell.classList.toggle('table-cell-in-range', inside);
+        });
+    };
     const setRange = (next) => {
         range = next;
-        api.refreshCells({ force: true });
+        paintRange();
     };
     const cellAt = (event) => ({ row: event.node.rowIndex, col: columns().indexOf(event.column) });
     const isRangeSingle = () => {
@@ -314,12 +368,40 @@ function createTableView({
         setData({ columns: labels, rows: newRows }, currentIndex) {
             rows = newRows;
             range = null;
+            textLabels = labels;
+            matches = [];
+            matchKeys = new Set();
+            currentMatchKey = null;
             api.setGridOption('columnDefs', tableColumnDefs(labels, humanize, ctx));
             api.setGridOption('rowData', rows);
             select(currentIndex);
         },
         setCurrent(index) {
             select(index);
+        },
+        // Marks the cells that contain query and returns them; '' clears.
+        setSearch(query) {
+            // The grid's data has the saved edits; rows does not.
+            const current = [];
+            api.forEachNode((node) => current.push(node.data));
+            matches = findTableMatches(current, textLabels, query);
+            matchKeys = new Set(matches.map((match) => cellKey(match.index, match.label)));
+            currentMatchKey = null;
+            api.refreshCells({ force: true });
+            return matches;
+        },
+        // Marks a match as current and scrolls to it, without opening its page.
+        // scroll = false only marks it.
+        showMatch(position, scroll = true) {
+            const match = matches[position];
+            if (!match) return;
+            currentMatchKey = cellKey(match.index, match.label);
+            api.refreshCells({ force: true });
+            if (!scroll) return;
+            api.forEachNode((node) => {
+                if (node.data.index === match.index) api.ensureIndexVisible(node.rowIndex, 'middle');
+            });
+            api.ensureColumnVisible(match.label);
         },
         // For tests and callers that move the range from code.
         setRange,
@@ -339,6 +421,6 @@ function createTableView({
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         tableColumnDefs, tableRowIndex, tableTheme, createTableView, cellEditorFor,
-        parseClipboard, formatClipboard, rangeBounds, pasteTargets, isEditableCell,
+        parseClipboard, formatClipboard, rangeBounds, pasteTargets, isEditableCell, findTableMatches,
     };
 }

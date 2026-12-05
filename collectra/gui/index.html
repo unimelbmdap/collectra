@@ -243,6 +243,18 @@
         .table-tab-grid .table-cell-in-range {
             background: rgba(var(--app-primary-rgb, 38, 139, 210), 0.28) !important;
         }
+        .table-tab-grid .table-cell-match {
+            background: rgba(var(--app-secondary-rgb, 181, 137, 0), 0.30) !important;
+        }
+        .table-tab-grid .table-cell-match-current {
+            background: rgba(var(--app-secondary-rgb, 181, 137, 0), 0.60) !important;
+            outline: 2px solid rgb(var(--app-secondary-rgb, 181, 137, 0));
+            outline-offset: -2px;
+        }
+        .table-tab-grid .table-cell-locked {
+            color: var(--app-fg-muted, #657b83);
+            font-style: italic;
+        }
         .table-tab-grid .ag-cell:not([aria-readonly="true"]).table-text-cell {
             cursor: cell;
         }
@@ -3682,6 +3694,7 @@
             if (isOnlyExpandedPanel(key)) return;
             detachPanel(key);
             recordLayoutOp({op: 'remove', key});
+            rerunSearchOnTabChange(); // its table is gone
         }
 
         function closeTopPanel() { removePanelByKey('top'); }
@@ -4355,7 +4368,8 @@
                         humanize: humanizeLabel,
                         onSelect: (index) => loadCollectraFolder(index),
                         onEdit: (edits) => this.saveTableEdits(edits),
-                        onStatus: (text) => this.showTableStatus(text),
+                        // Runs once the grid has the new text.
+                        onStatus: (text) => { this.showTableStatus(text); rerunArtefactSearch(); },
                     });
                     this._tableStale = true;
                 }
@@ -4378,6 +4392,7 @@
                     return;
                 }
                 this._tableView.setData(result, currentFolderIndex);
+                rerunArtefactSearch(); // setData cleared the marks
             }
 
             // Saves text typed or pasted into the table. The text shown for the
@@ -4664,6 +4679,7 @@
         // currently-focused panel.
         function onPanelTabsChanged(controller) {
             controller.syncDagHighlights();
+            rerunSearchOnTabChange();
             if (panelControllers[focusedPanel] !== controller) return;
             updateSharedUiForFocusedPanel();
         }
@@ -6401,6 +6417,7 @@
         // ── ARTEFACT SEARCH (toolbar box: finds text and names) ───
 
         function openArtefactSearch() {
+            updateSearchBoxLabel();
             document.getElementById('artefactSearchBar').classList.add('open');
             document.getElementById('artefactSearchToggle').classList.add('active');
             const input = document.getElementById('artefactSearchInput');
@@ -6439,7 +6456,31 @@
         async function runArtefactSearch() {
             const query = document.getElementById('artefactSearchInput').value;
             const token = ++searchState.token; // answers to an older query are dropped
+            // To stay on the current cell if the same search runs again.
+            const previousMatch = searchState.tableKey ? searchState.matches[searchState.index] : null;
+            const previousKey = searchState.tableKey;
+            const previousQuery = searchState.query;
             searchState.query = query;
+            const tableKey = tableSearchKey();
+            updateSearchBoxLabel();
+            // Only the searched table keeps its marks.
+            Object.entries(panelControllers).forEach(([key, c]) => {
+                if (key !== tableKey && c._tableView) c._tableView.setSearch('');
+            });
+            if (tableKey !== null) {
+                const view = panelControllers[tableKey]._tableView;
+                const found = view.setSearch(query);
+                setTableSearchMatches(tableKey, found);
+                if (previousMatch && previousKey === tableKey && previousQuery === query) {
+                    const at = found.findIndex((m) => m.index === previousMatch.index && m.label === previousMatch.label);
+                    if (at !== -1) {
+                        searchState.index = at;
+                        updateArtefactSearchUi();
+                        view.showMatch(at, false); // mark only, do not scroll
+                    }
+                }
+                return;
+            }
             if (!query.trim() || !apiReady) { setSearchMatches([]); return; }
             let matches = [];
             let problem = '';
@@ -6464,7 +6505,51 @@
             if (searchState.query.trim()) return runArtefactSearch();
         }
 
+        // The panel whose table to search: the chosen panel, else the topmost
+        // one showing a table. Null to search the page.
+        function tableSearchKey() {
+            const showsTable = (key) => {
+                const c = panelControllers[key];
+                const tab = c && c.panel && c.panel.getActiveTab && c.panel.getActiveTab();
+                return !!(tab && tab.kind === 'table' && c._tableView);
+            };
+            // A chosen panel decides.
+            if (panelFocusChosen) return showsTable(focusedPanel) ? focusedPanel : null;
+            return searchTargetPanel(Object.keys(panelControllers).filter(showsTable), null, panelIsVisible, panelPosition);
+        }
+
+        // The box says what it will search.
+        function updateSearchBoxLabel() {
+            const text = tableSearchKey() !== null ? 'Search table' : 'Search artefacts';
+            const input = document.getElementById('artefactSearchInput');
+            input.placeholder = text;
+            input.setAttribute('aria-label', text);
+        }
+
+        // Search again only when the tab change moves the search between table
+        // and page, so stepping through page matches keeps its place.
+        function rerunSearchOnTabChange() {
+            updateSearchBoxLabel();
+            if (!searchState.query.trim()) return;
+            if ((tableSearchKey() || null) !== (searchState.tableKey || null)) return runArtefactSearch();
+        }
+
+        // Table matches are marked in the table; no artefact tab lights up.
+        function setTableSearchMatches(key, matches) {
+            searchState.tableKey = key;
+            searchState.matches = matches;
+            searchState.problem = '';
+            searchState.index = -1;
+            searchLabels = new Set();
+            Object.values(panelControllers).forEach((c) => {
+                c.renderTabStripView({ save: false });
+                markSearchInEditor(c);
+            });
+            updateArtefactSearchUi();
+        }
+
         function setSearchMatches(matches, problem = '') {
+            searchState.tableKey = null;
             searchState.matches = matches;
             searchState.problem = problem;
             searchState.index = -1;
@@ -6521,6 +6606,16 @@
         async function stepArtefactSearch(direction) {
             const {matches} = searchState;
             if (!matches.length) return;
+            const view = searchState.tableKey && panelControllers[searchState.tableKey]
+                && panelControllers[searchState.tableKey]._tableView;
+            // The table's panel is gone: search again.
+            if (searchState.tableKey && !view) { await runArtefactSearch(); return; }
+            if (view) {
+                searchState.index = stepIndex(matches.length, searchState.index, direction);
+                updateArtefactSearchUi();
+                view.showMatch(searchState.index);
+                return;
+            }
             const key = searchTargetPanel(Object.keys(panelControllers), panelFocusChosen ? focusedPanel : null, panelIsVisible, panelPosition);
             if (key === null) return;
             if (key !== focusedPanel) {
