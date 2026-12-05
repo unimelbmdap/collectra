@@ -68,12 +68,15 @@ def resolve_files(inputs: list[Path], ext: list[str]) -> list[Path]:
 
     This function takes a list of Path objects, which can be either files or directories.
     It recursively collects all files from the directories and returns a flat list of file paths.
+    A folder whose extension is accepted (a results folder) is one input: what is
+    inside it, such as its copy of the page image, is not searched.
 
     Args:
         inputs (list[Path]): List of Path objects representing files or directories.
 
     Returns:
-        list[Path]: A flat list of Path objects representing all files found in the input paths.
+        list[Path]: A flat list of Path objects representing all files found in
+            the input paths, in name order within each folder searched.
     """
     files: list[Path] = []
     for path in inputs:
@@ -85,13 +88,25 @@ def resolve_files(inputs: list[Path], ext: list[str]) -> list[Path]:
             if path.suffix.lower() in ext:
                 files.append(path)
             else:
-                sub_files = [
-                    file for file in path.rglob("*") if file.suffix.lower() in ext
-                ]
-                files.extend(sub_files)
+                files.extend(_search_folder(path, ext))
         elif path.is_file() and path.suffix.lower() in ext:
             files.append(path)
     return files
+
+
+def _search_folder(folder: Path, ext: list[str]) -> list[Path]:
+    """Accepted files and results folders below ``folder``, not looking inside the latter."""
+    found: list[Path] = []
+    for root, dirs, names in os.walk(folder):
+        dirs.sort()
+        accepted = [d for d in dirs if Path(d).suffix.lower() in ext]
+        dirs[:] = [d for d in dirs if d not in accepted]
+        found.extend(
+            Path(root) / name
+            for name in sorted(accepted + names)
+            if Path(name).suffix.lower() in ext
+        )
+    return found
 
 
 def get_env(key: str, file: str = ".env") -> str:
