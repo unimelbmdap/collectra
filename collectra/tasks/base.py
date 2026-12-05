@@ -9,13 +9,14 @@ Classes:
 
 __all__ = ["Task", "TaskNode"]
 
+import inspect
 import re
 from itertools import product
 from pathlib import Path
 from typing import Annotated, Any, Generic
 
 from cappa import Arg
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from collectra.commons import (
     EntityMixin,
@@ -39,6 +40,8 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
         output (list[str]): List of output names.
         context (TaskContext): Runtime context for task execution.
         fusion (bool): Opt-in feature fusion for task types that support it.
+        description (str): What the task does, shown by --help. Defaults to
+            the first line of the task class's docstring.
     """
 
     model_config = ConfigDict(
@@ -52,6 +55,7 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
     collective: bool = False
     fusion: bool = False
     batch_size: int = Field(default=1, ge=1)
+    description: str = ""
     # Runtime wiring, set by the pipeline: neither validated, printed nor dumped.
     pipeline: Any = Field(default=None, exclude=True, repr=False)
     context: TaskContext = Field(default_factory=TaskContext, exclude=True, repr=False)
@@ -59,8 +63,23 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
     def __init__(self, name: str, **kwargs) -> None:
         super().__init__(name=name, **kwargs)
 
+    @model_validator(mode="after")
+    def _describe_from_docstring(self) -> "Task":
+        if not self.description:
+            # Set directly: assigning would validate the model again.
+            object.__setattr__(self, "description", self.docstring_description())
+        return self
+
+    @classmethod
+    def docstring_description(cls) -> str:
+        """The first line of the class's docstring, or of its nearest parent's."""
+        return inspect.getdoc(cls).splitlines()[0].strip()
+
     def attributes_to_ignore(self) -> set:
-        return super().attributes_to_ignore() | {"pipeline", "context"}
+        ignore = super().attributes_to_ignore() | {"pipeline", "context"}
+        if self.description == self.docstring_description():
+            ignore.add("description")  # derived, so not worth saving
+        return ignore
 
     def validate_resources(self, resources: dict[str, Any]) -> None:
         """Check that the pipeline resources this task refers to exist.

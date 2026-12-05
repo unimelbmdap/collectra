@@ -194,7 +194,7 @@ def command_for_object(
             str(child_name): command_for_object(
                 child,
                 name=str(child_name),
-                help=inspect.getdoc(child.__class__),
+                help=_help_for(child),
             )
             for child_name, child in children.items()
         }
@@ -203,7 +203,15 @@ def command_for_object(
         )
 
     command_name = name or obj.__class__.__name__.lower()
-    return _group_command(command_name, options, help or inspect.getdoc(obj.__class__))
+    return _group_command(command_name, options, help or _help_for(obj))
+
+
+def _help_for(obj: Any) -> str | None:
+    """An object's own ``description`` if it has one, else its class's docstring."""
+    description = getattr(obj, "description", None)
+    if isinstance(description, str) and description:
+        return description
+    return inspect.getdoc(obj.__class__)
 
 
 def _group_command(
