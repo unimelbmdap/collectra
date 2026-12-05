@@ -193,6 +193,20 @@ class Artefact(PositionalFields, EntityMixin, BaseModel, metaclass=ArtefactMeta)
         self._extract(path)
 
     @classmethod
+    def description(cls, tasks: list[str]) -> str:
+        """What --help says about an artefact of this type.
+
+        Args:
+            tasks: names of the pipeline tasks that make the artefact; empty
+                for an input artefact.
+
+        Artefact types can override this to describe themselves.
+        """
+        if not tasks:
+            return f"Input {cls.__name__}"
+        return f"{cls.__name__} made by {' and '.join(tasks)}"
+
+    @classmethod
     def cli_commands(cls, node: "ArtefactNode", ext: str) -> ArtefactCommands:
         """Return the CLI object representing this artefact type in ``node``."""
         return ArtefactCommands(node, ext)
