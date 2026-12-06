@@ -27,6 +27,7 @@ from collectra.commons import (
     TaskContext,
 )
 from collectra.cli import command, split_docstring
+from collectra.tasks.metadata import Requirement, TaskCategory
 
 MANY = "+"
 """Written after an input's name (``genus+``), it gives the task all the
@@ -87,11 +88,36 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
     # Whether ``run`` can take a ``Many`` (an input written ``name+``).
     accepts_many: ClassVar[bool] = False
 
+    # What the task's card says about it (see ``collectra.cards``): the kind of
+    # job it does, what it needs before it can run, and a minimal pipeline
+    # entry for it, in YAML. Each task class sets its own.
+    category: ClassVar[TaskCategory] = TaskCategory.OTHER
+    requires: ClassVar[tuple[Requirement, ...]] = ()
+    example: ClassVar[str] = ""
+
     name: str
-    collective: bool = False
-    fusion: bool = False
-    batch_size: int = Field(default=1, ge=1)
-    description: str = ""
+    collective: bool = Field(
+        default=False,
+        description="Run once on every input artefact of a page together, "
+        "rather than once for each.",
+    )
+    fusion: bool = Field(
+        default=False,
+        description="For a multi-view image (several RGB views stacked as "
+        "channels), combine the views after each is looked at, for task types "
+        "that support it.",
+    )
+    batch_size: int = Field(
+        default=1,
+        ge=1,
+        description="How many inputs to work on at once, across pages, when "
+        "the pipeline runs on many files. 1 works on one at a time.",
+    )
+    description: str = Field(
+        default="",
+        description="What the task does, in a sentence, shown in --help and "
+        "the GUI. Empty uses the first line of the task type's description.",
+    )
     # Runtime wiring, set by the pipeline: neither validated, printed nor dumped.
     pipeline: Any = Field(default=None, exclude=True, repr=False)
     context: TaskContext = Field(default_factory=TaskContext, exclude=True, repr=False)

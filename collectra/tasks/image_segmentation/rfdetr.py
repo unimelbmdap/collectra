@@ -18,6 +18,7 @@ from PIL import Image as PILImage
 
 from collectra.cli import command
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.types.images import Image, ImageSegmentation
 from collectra.utils import threading_locked
 
@@ -60,12 +61,33 @@ def _auto_device() -> str:
 
 
 class ImageSegmenterRFDETR(SegmentationTrainingData, Task):
-    """Predict one source-aligned ImageSegmentation for each detected instance.
+    """Outline each object of a kind, such as each specimen, with an RF-DETR model.
+
+    Each output names one kind of object, and every one found becomes an
+    ImageSegmentation of that output: the image cut to the object's outline
+    (a mask), not just a rectangle around it.
 
     ``model`` is a segmentation variant (small by default) or a local RF-DETR
     checkpoint. Training learns the annotation names as classes. SAM prompt and
     version settings are accepted for pipeline migration, but are not used.
     """
+
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.trained_model(
+            "train one in Collectra from images with the objects outlined, "
+            "using the task's train command"
+        ),
+        Requirement.gpu("training needs a GPU; running is faster with one"),
+    )
+    example = """\
+specimen_outliner:
+  type: collectra.ImageSegmenterRFDETR
+  model: specimen_outliner.pt
+  input: specimen_sheet
+  output: specimen
+"""
 
     def __init__(
         self,

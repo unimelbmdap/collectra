@@ -3,6 +3,7 @@ __all__ = ["OCRSuraya", "LineDetectorSurya"]
 from dotenv import load_dotenv
 
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.images import Image, ImageCrop
 from collectra.types.texts import Text
@@ -11,6 +12,25 @@ load_dotenv()
 
 
 class OCRSuraya(TextOutputTask):
+    """Read the printed text in each image with Surya OCR.
+
+    Each image gives one Text of the output, its lines joined with new lines.
+    Surya runs on this computer, with no API key and no charge, but reads
+    handwriting poorly; a language model (``LLM``) reads it better.
+    """
+
+    category = TaskCategory.READ_TEXT
+    requires = (
+        Requirement.install("surya-ocr"),
+        Requirement.gpu("much faster with a GPU or Apple silicon"),
+    )
+    example = """\
+label_ocr:
+  type: collectra.OCRSuraya
+  input: label
+  output: label_text
+"""
+
     def __init__(self, name: str, **kwargs) -> None:
         """Initialize the task without loading Surya model weights."""
         super().__init__(name, **kwargs)
@@ -61,6 +81,27 @@ class OCRSuraya(TextOutputTask):
 
 
 class LineDetectorSurya(Task):
+    """Find each line of text in an image with Surya's text detector.
+
+    Each line becomes an ImageCrop of the output, so each can be read on its
+    own, top to bottom. ``merge_horizontal`` joins boxes that overlap in
+    height into one full-width line. An image no taller than ``min_height``
+    pixels is kept whole, as one line.
+    """
+
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("surya-ocr"),
+        Requirement.gpu("much faster with a GPU or Apple silicon"),
+    )
+    example = """\
+line_finder:
+  type: collectra.LineDetectorSurya
+  input: page
+  output: line
+  merge_horizontal: true
+"""
+
     def __init__(
         self,
         name: str,

@@ -41,7 +41,23 @@ class DetectionTrainResult(PositionalFields, BaseModel):
 
 
 class ObjectDetectorDETR(ObjectDetector):
-    """DETR task backed by Hugging Face Transformers."""
+    """Find regions of an image, such as labels, with a DETR model.
+
+    Each output names one kind of region (a class the model was trained on),
+    and every region found becomes an ImageCrop of that output. The model
+    is a DETR checkpoint from Hugging Face Transformers, fine-tuned on the
+    collection's own images; RF-DETR is usually faster and more accurate.
+    """
+
+    example = """\
+label_detector:
+  type: collectra.ObjectDetectorDETR
+  model: label_detector.pt
+  input: specimen_sheet
+  output:
+  - label
+  - barcode
+"""
 
     model: Any = None  # a path or a loaded torch module
     original_model_path: str | Path | None = None

@@ -142,7 +142,25 @@ def load_rfdetr_model(model_path: str | Path) -> RFDETR:
 
 
 class ObjectDetectorRFDETR(CocoDetectionData, RFDETRAdaptationCommands, ObjectDetector):
-    """RF-DETR task backed by the Roboflow rfdetr package."""
+    """Find regions of an image, such as labels, with an RF-DETR model.
+
+    Each output names one kind of region (a class the model was trained on),
+    and every region found becomes an ImageCrop of that output. Crops of
+    the outputs listed in ``orient`` are turned upright. The model is trained
+    on the collection's own images, from a pretrained RF-DETR (Roboflow).
+    """
+
+    example = """\
+label_detector:
+  type: collectra.ObjectDetectorRFDETR
+  model: label_detector.pt
+  input: specimen_sheet
+  output:
+  - label
+  - barcode
+  orient:
+  - label
+"""
 
     model: Any = None  # a path or a loaded RF-DETR model
     original_model_path: str | Path | None = None

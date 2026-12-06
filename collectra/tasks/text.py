@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from collectra.tasks.metadata import TaskCategory
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.texts import Text
 
@@ -11,7 +12,22 @@ __all__ = ["ConcatenateText"]
 
 
 class ConcatenateText(TextOutputTask):
-    """Join every input Text artefact into one Text artefact."""
+    """Join every input Text artefact into one Text artefact.
+
+    All the texts of a page, from every input, are joined in order with
+    ``separator`` (a new line by default) into one text.
+    """
+
+    category = TaskCategory.TIDY_TEXT
+    example = """\
+all_label_text:
+  type: collectra.ConcatenateText
+  input:
+  - label_text
+  - annotation_text
+  output: all_text
+  separator: "\\n\\n"
+"""
 
     collective: bool = True
 

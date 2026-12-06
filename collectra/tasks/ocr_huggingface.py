@@ -25,6 +25,7 @@ from PIL import Image as PILImage
 from rich.progress import track
 
 from collectra.cli import command
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.images import Image, open_oriented
 from collectra.types.texts import Text
@@ -96,7 +97,24 @@ class _ExportedLines:
 
 
 class OCRHuggingFace(TextOutputTask):
-    """Transcribe images with a Transformers image-text-to-text model."""
+    """Transcribe images with a Transformers image-text-to-text model.
+
+    Each image gives one Text of the output. The model (DeepSeek-OCR-2 by
+    default) runs on this computer, with no API key and no charge, and can be
+    fine-tuned on the collection's own transcriptions.
+    """
+
+    category = TaskCategory.READ_TEXT
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.gpu("needs a GPU or Apple silicon to run at a useful speed"),
+    )
+    example = """\
+label_ocr:
+  type: collectra.OCRHuggingFace
+  input: label
+  output: label_text
+"""
 
     def __init__(
         self,

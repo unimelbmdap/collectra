@@ -13,7 +13,7 @@ With ``batch`` (or a run's ``--batch``), the prompts go through the provider's
 batch API (Anthropic, OpenAI, Gemini), at about half the price.
 
 Classes:
-    LLM: Task for Large Language Model inference operations
+    LLM: Ask a language model to read images or texts and give one or more fields
 """
 
 __all__ = ["LLM", "model_id"]
@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, create_model, field_validator
 
 from collectra.cli import command
 from collectra.tasks.base import Many
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.images import Image
 from collectra.types.texts import Text
@@ -178,7 +179,14 @@ def _limited_lookups(task: "LLM", tools: list):
 
 
 class LLM(TextOutputTask):
-    """Task for Large Language Model inference operations.
+    """Ask a language model to read images or texts and give one or more fields.
+
+    The prompt (``template``, with ``preamble`` and ``system``) says what to
+    read and how to write each field; ``{input}`` placeholders in it are filled
+    with the task's inputs, images included. With one output the answer is that
+    output's text; with several, the model gives one field per output, named
+    after it. A language model can also tidy or match values, given lookups
+    as ``tools``, and pick a catalogue record with ``answer_from``.
 
     Attributes:
         name (str): Name identifier for the LLM task.
@@ -217,10 +225,35 @@ class LLM(TextOutputTask):
         delimiter (str): What goes between the artefacts of a many input
             (``input: genus+``), all given in the one placeholder ``{genus}``:
             texts are joined with it, and it is put between images. Default
-            ``"\n---\n"``.
+            ``"\\n---\\n"``.
     """
 
     accepts_many = True
+    category = TaskCategory.EXTRACT_FIELDS
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.api_key(
+            "from the model's provider (such as Anthropic, OpenAI or Google); "
+            "none for a local model run with Ollama"
+        ),
+        Requirement.costs_money(
+            "the provider charges for each page; a local model is free"
+        ),
+    )
+    example = """\
+label_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: label
+  output:
+  - collector
+  - date
+  template: |
+    Read this specimen label. Give the collector's name and the date of
+    collection exactly as written, or leave a field empty if it is not there.
+
+    {label}
+"""
 
     def __init__(self, name: str, model: str, **kwargs):
         super().__init__(name, **kwargs)

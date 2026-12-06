@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 
 from collectra.tasks.bm25_index import BM25Index
 from collectra.tasks.llms import LLM as CollectraLLM
+from collectra.tasks.metadata import TaskCategory
 from collectra.types.texts import Text
 
 load_dotenv()
@@ -29,7 +30,22 @@ class LLMCanonicaliser(CollectraLLM):
     Attributes:
         entities (list[str]|Path): The entities, or a file with one per line.
         count (int): How many entities from a file to offer.
+
+    For new pipelines, an ``LLM`` task with an ``EntityLookup`` in its
+    ``tools`` (and ``answer_from`` to answer with a record's id) does the same
+    job and more.
     """
+
+    category = TaskCategory.TIDY_TEXT
+    example = """\
+genus_canonicaliser:
+  type: collectra.LLMCanonicaliser
+  model: claude-sonnet-5-5
+  input: genus
+  output: genus_canonical
+  entities: genera.txt
+  count: 5
+"""
 
     def __init__(self, name: str, model: str, **kwargs):
         super().__init__(name, model, **kwargs)

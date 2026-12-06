@@ -26,6 +26,7 @@ from ..machine_learning.training import (
     prepare_object_detection_inputs,
     run_training_command,
 )
+from ..metadata import Requirement
 from .base import Batch, Epochs, ObjectDetector
 from .coco_data import CocoDetectionData
 from .detr import DetectionTrainResult
@@ -46,7 +47,27 @@ class ObjectDetectorSam3(Sam3Backend, CocoDetectionData, ObjectDetector):
         device: Where to run the model. SAM 3 needs a CUDA GPU.
 
     SAM 3 always works at its own image size, so ``resolution`` has no effect.
+
+    It needs no training: each output is found from its prompt (or its name),
+    and every region found becomes an ImageCrop of that output. It can be
+    fine-tuned on the collection's own images when the prompts are not enough.
     """
+
+    requires = (
+        Requirement.install("collectra[sam3]"),
+        Requirement.gpu("needs an NVIDIA (CUDA) GPU, on Linux"),
+    )
+    example = """\
+label_finder:
+  type: collectra.ObjectDetectorSam3
+  input: specimen_sheet
+  output:
+  - label
+  - ruler
+  prompts:
+    label: a paper label with writing on it
+    ruler: a ruler or scale bar
+"""
 
     model: str | Path = ""
     prompt: str = ""

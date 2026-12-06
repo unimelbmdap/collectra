@@ -8,6 +8,7 @@ from pydantic import PrivateAttr
 from collectra.types.images import Image, ImageCrop, Orientation
 
 from ..base import Task
+from ..metadata import Requirement, TaskCategory
 from ..object_detection.batching import image_cache_key
 
 if TYPE_CHECKING:
@@ -31,6 +32,22 @@ def default_orienter_checkpoint() -> Path:
 
 
 class ImageOrienter(Task):
+    """Turn each image upright, so text on it reads the right way up.
+
+    The image is not changed: its orientation (0, 90, 180 or 270 degrees) is
+    recorded, and later tasks see it turned upright. A published model is
+    downloaded unless ``model`` names another checkpoint. A detector can do
+    this for its own crops with its ``orient`` setting.
+    """
+
+    category = TaskCategory.PREPARE_IMAGES
+    requires = (Requirement.install("collectra[ml]"),)
+    example = """\
+label_orienter:
+  type: collectra.ImageOrienter
+  input: label
+  output: upright_label
+"""
 
     # A checkpoint path, a loaded torchvision EfficientNet, or None for the default.
     model: Any = None

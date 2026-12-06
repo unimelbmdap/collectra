@@ -12,6 +12,7 @@ from cappa import Arg
 
 from collectra.cli import command
 from .adaptation_commands import YOLOAdaptationCommands
+from ..metadata import Requirement
 from .base import (
     Batch,
     Epochs,
@@ -79,6 +80,27 @@ class DetectionResult:
 
 
 class ObjectDetectorYOLO(YOLOAdaptationCommands, YOLOTask, ObjectDetector):
+    """Find regions of an image, such as labels, with an Ultralytics YOLO model.
+
+    Each output names one kind of region (a class the model was trained on),
+    and every region found becomes an ImageCrop of that output. The model is
+    trained on the collection's own images, from a pretrained YOLO.
+    """
+
+    requires = (
+        Requirement.install("collectra[yolo]"),
+        *ObjectDetector.requires[1:],
+    )
+    example = """\
+label_detector:
+  type: collectra.ObjectDetectorYOLO
+  model: label_detector.pt
+  input: specimen_sheet
+  output:
+  - label
+  - barcode
+"""
+
     singletons: bool = False
     batch_size: int = Field(default=1, ge=1)
     # Ultralytics' own defaults, where they differ from the shared ones.

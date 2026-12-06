@@ -129,6 +129,32 @@ build-backend = "poetry.core.masonry.api"
 collectra = "collectra.main:main"
 utils = "utils.main:app"
 
+# The tasks and resources Collectra provides, found by collectra.registry. Each
+# name is the type a pipeline file gives the task; other packages register
+# their own tasks under these groups in the same way.
+[project.entry-points."collectra.tasks"]
+"collectra.ConcatenateText" = "collectra.tasks.text:ConcatenateText"
+"collectra.ImageClassifierHuggingFace" = "collectra.tasks.image_classifier.huggingface:ImageClassifierHuggingFace"
+"collectra.ImageClassifierTorchvision" = "collectra.tasks.image_classifier.torchvision:ImageClassifierTorchvision"
+"collectra.ImageClassifierYOLO" = "collectra.tasks.image_classifier.yolo:ImageClassifierYOLO"
+"collectra.ImageOrienter" = "collectra.tasks.machine_learning.orienters:ImageOrienter"
+"collectra.ImageSegmenterRFDETR" = "collectra.tasks.image_segmentation.rfdetr:ImageSegmenterRFDETR"
+"collectra.ImageSegmenterSam3" = "collectra.tasks.image_segmentation.sam3:ImageSegmenterSam3"
+"collectra.ImageSegmenterYOLO" = "collectra.tasks.image_segmentation.yolo:ImageSegmenterYOLO"
+"collectra.LLM" = "collectra.tasks.llms:LLM"
+"collectra.LLMCanonicaliser" = "collectra.tasks.canonicalisers:LLMCanonicaliser"
+"collectra.LineDetectorRLSA" = "collectra.tasks.line_detection:LineDetectorRLSA"
+"collectra.LineDetectorSurya" = "collectra.tasks.ocr:LineDetectorSurya"
+"collectra.OCRHuggingFace" = "collectra.tasks.ocr_huggingface:OCRHuggingFace"
+"collectra.OCRSuraya" = "collectra.tasks.ocr:OCRSuraya"
+"collectra.ObjectDetectorDETR" = "collectra.tasks.object_detection.detr:ObjectDetectorDETR"
+"collectra.ObjectDetectorRFDETR" = "collectra.tasks.object_detection.rfdetr:ObjectDetectorRFDETR"
+"collectra.ObjectDetectorSam3" = "collectra.tasks.object_detection.sam3:ObjectDetectorSam3"
+"collectra.ObjectDetectorYOLO" = "collectra.tasks.object_detection.yolo:ObjectDetectorYOLO"
+
+[project.entry-points."collectra.resources"]
+"collectra.EntityLookup" = "collectra.resources.entity_lookup:EntityLookup"
+
 [tool.poetry]
 packages = [
     { include = "collectra" },

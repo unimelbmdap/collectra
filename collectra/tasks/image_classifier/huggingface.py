@@ -89,7 +89,25 @@ def _reset_head(model) -> None:
 
 
 class ImageClassifierHuggingFace(TorchClassifierTask):
-    """Fine-tune Transformers image classifiers and return predicted class Links."""
+    """Sort images into classes, such as kinds of label, with a Hugging Face model.
+
+    Each output names one class. Each image is put in the output of the class
+    it is given, as a Link to the image, so later tasks can take one class
+    only: for example, a different reader for handwritten and printed labels. The model is
+    fine-tuned from a pretrained Transformers image classifier (a ViT by
+    default).
+    """
+
+    example = """\
+label_type_classifier:
+  type: collectra.ImageClassifierHuggingFace
+  model: label_type_classifier
+  input: label
+  output:
+  - handwritten
+  - printed
+  - typewritten
+"""
 
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 

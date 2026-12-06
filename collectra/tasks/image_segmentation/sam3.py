@@ -23,6 +23,7 @@ from PIL import Image as PILImage
 
 from collectra.cli import command
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.types.images import Image, ImageSegmentation
 from collectra.utils import threading_locked
 
@@ -219,7 +220,31 @@ class Sam3Backend:
 
 
 class ImageSegmenterSam3(Sam3Backend, SegmentationTrainingData, Task):
-    """Find all instances matching text prompts and return one mask per instance."""
+    """Outline each object described in words, such as each specimen, with SAM 3.
+
+    Each output names one kind of object, and every one found becomes an
+    ImageSegmentation of that output: the image cut to the object's outline
+    (a mask), not just a rectangle around it.
+
+    It needs no training: each output is found from a prompt. ``prompts``
+    gives each output its own (and then only the outputs in it are found);
+    without it, every output uses ``prompt``, or else its own name. It can be
+    fine-tuned on the collection's own images when the prompts are not enough.
+    """
+
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("collectra[sam3]"),
+        Requirement.gpu("needs an NVIDIA (CUDA) GPU, on Linux"),
+    )
+    example = """\
+specimen_outliner:
+  type: collectra.ImageSegmenterSam3
+  input: specimen_sheet
+  output: specimen
+  prompts:
+    specimen: a fossil specimen on a rock
+"""
 
     def __init__(
         self,

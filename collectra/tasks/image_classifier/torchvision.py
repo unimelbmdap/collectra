@@ -177,7 +177,24 @@ def _ensure_supported_multichannel_architecture(
 
 
 class ImageClassifierTorchvision(TorchClassifierTask):
-    """Train torchvision classifiers and return predicted class Links."""
+    """Sort images into classes, such as kinds of label, with a torchvision model.
+
+    Each output names one class. Each image is put in the output of the class
+    it is given, as a Link to the image, so later tasks can take one class
+    only: for example, a different reader for handwritten and printed labels. The model is
+    trained from a pretrained torchvision network (resnet18 by default).
+    """
+
+    example = """\
+label_type_classifier:
+  type: collectra.ImageClassifierTorchvision
+  model: label_type_classifier.pt
+  input: label
+  output:
+  - handwritten
+  - printed
+  - typewritten
+"""
 
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 

@@ -20,6 +20,7 @@ from collectra.types.images import Image, ImageCrop, Orientation
 from collectra.utils import threading_locked
 
 from ..base import Task
+from ..metadata import Requirement, TaskCategory
 from .batching import image_cache_key
 
 # Command-line options the detectors share. Leaving one out keeps the task's
@@ -87,6 +88,16 @@ class ObjectDetector(Task):
 
     # Crops oriented in one pass of the orientation model.
     ORIENT_BATCH: ClassVar[int] = 16
+
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.trained_model(
+            "train one in Collectra from images with the regions marked, "
+            "using the task's train command"
+        ),
+        Requirement.gpu("training needs a GPU; running is faster with one"),
+    )
 
     # Old name -> current name. A backend adds its own.
     RENAMED_SETTINGS: ClassVar[dict[str, str]] = {"imgsz": "resolution"}

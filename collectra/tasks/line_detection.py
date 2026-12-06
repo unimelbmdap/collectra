@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import TaskCategory
 from collectra.types.images import Image, ImageCrop, Orientation
 
 __all__ = ["LineDetectorRLSA"]
@@ -18,7 +19,18 @@ class LineDetectorRLSA(Task):
     The detector is deterministic and does not load a machine-learning model.
     All size parameters are relative to the input dimensions so that the same
     configuration works across scan resolutions.
+
+    Each line becomes an ImageCrop of the output, top to bottom. It suits
+    clean printed or typed text; for handwriting, use a model.
     """
+
+    category = TaskCategory.FIND_REGIONS
+    example = """\
+line_finder:
+  type: collectra.LineDetectorRLSA
+  input: page
+  output: line
+"""
 
     def __init__(
         self,
