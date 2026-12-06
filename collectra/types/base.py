@@ -26,6 +26,21 @@ from ..logger import get_logger
 logger = get_logger(__name__)
 
 
+# Longer lists name the first few and count the rest.
+MAX_NAMES_LISTED = 4
+NAMES_BEFORE_COUNT = 3
+
+
+def _join_names(names: list[str]) -> str:
+    """Names in a sentence: "a", "a and b", "a, b and c", or "a, b, c and 3 more"."""
+    if len(names) > MAX_NAMES_LISTED:
+        shown = names[:NAMES_BEFORE_COUNT]
+        return f"{', '.join(shown)} and {len(names) - len(shown)} more"
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 class ArtefactCommands:
     """CLI capabilities for a named pipeline artefact node.
 
@@ -193,18 +208,20 @@ class Artefact(PositionalFields, EntityMixin, BaseModel, metaclass=ArtefactMeta)
         self._extract(path)
 
     @classmethod
-    def description(cls, tasks: list[str]) -> str:
+    def description(cls, tasks: list[str], sources: list[str]) -> str:
         """What --help says about an artefact of this type.
 
         Args:
             tasks: names of the pipeline tasks that make the artefact; empty
                 for an input artefact.
+            sources: names of the artefacts those tasks make it from.
 
         Artefact types can override this to describe themselves.
         """
         if not tasks:
             return f"Input {cls.__name__}"
-        return f"{cls.__name__} made by {' and '.join(tasks)}"
+        made_from = f" from {_join_names(sources)}" if sources else ""
+        return f"{cls.__name__} made{made_from} by {_join_names(tasks)}"
 
     @classmethod
     def cli_commands(cls, node: "ArtefactNode", ext: str) -> ArtefactCommands:

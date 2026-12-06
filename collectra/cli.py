@@ -15,10 +15,26 @@ from typing import (
 )
 
 import cappa
+from cappa.help import (
+    ArgGroup,
+    HelpFormatter,
+    add_short_args,
+    format_arg_name,
+    format_args,
+)
+from rich.console import Console, NewLine
+from rich.markdown import Markdown
+from rich.padding import Padding
+from rich.table import Table
+from rich.text import Text
 
 CLI_KIND = "__collectra_cli_kind__"
 CLI_NAME = "__collectra_cli_name__"
 CLI_AVAILABLE = "__collectra_cli_available__"
+CLI_TOP_LEVEL = "__collectra_cli_top_level__"
+CLI_DEPRECATED = "__collectra_cli_deprecated__"
+# Set on a command's schema class: the (order, heading) it is listed under in --help.
+CLI_HEADING = "__collectra_cli_heading__"
 
 # Mark an optional parameter as positional: ``Annotated[str | None, Positional]``.
 # Other parameters with a default become ``--options``.
@@ -29,11 +45,14 @@ def _member(
     kind: str,
     name: str | None = None,
     available: Callable[[], Any] | None = None,
+    **extra: Any,
 ):
     def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         setattr(func, CLI_KIND, kind)
         setattr(func, CLI_NAME, name)
         setattr(func, CLI_AVAILABLE, available)
+        for attribute, value in extra.items():
+            setattr(func, attribute, value)
         return func
 
     return decorate
@@ -55,10 +74,24 @@ def command(
 
 
 def group(
-    func: Callable[..., Mapping[str, Any]] | None = None, *, name: str | None = None
+    func: Callable[..., Mapping[str, Any]] | None = None,
+    *,
+    name: str | None = None,
+    top_level: tuple[int, str] | None = None,
+    deprecated: bool | str = False,
 ):
-    """Mark a method as a mapping of named child CLI objects."""
-    decorator = _member("group", name)
+    """Mark a method as a mapping of named child CLI objects.
+
+    With ``top_level=(order, heading)`` each child is also a command of the
+    object itself, listed in --help under ``heading``; groups are listed in
+    ``order`` after the object's own commands. ``deprecated`` marks the group
+    command itself as deprecated, with an optional message for its users.
+    """
+    decorator = _member(
+        "group",
+        name,
+        **{CLI_TOP_LEVEL: top_level, CLI_DEPRECATED: deprecated},
+    )
     return decorator(func) if func is not None else decorator
 
 
@@ -163,27 +196,50 @@ def command_for_callable(name: str, func: Callable[..., Any]) -> cappa.Command:
     invoke.__annotations__ = {"parsed": schema}
     invoke.__name__ = f"invoke_{name.replace('-', '_')}"
 
+    help, description = split_docstring(inspect.getdoc(func))
     return cappa.Command(
         schema,
         name=name,
-        help=inspect.getdoc(func),
+        help=help,
+        description=description,
         invoke=invoke,
     )
 
 
+def split_docstring(doc: str | None) -> tuple[str | None, str | None]:
+    """A docstring's summary, for listings, and the rest, for a command's own help.
+
+    The summary is the first paragraph, joined into one line, so that a first
+    sentence wrapped over two lines is kept whole.
+    """
+    if not doc:
+        return None, None
+    summary, _, rest = doc.strip().partition("\n\n")
+    return " ".join(summary.split()), rest.strip() or None
+
+
 def command_for_object(
-    obj: Any, *, name: str | None = None, help: str | None = None
+    obj: Any,
+    *,
+    name: str | None = None,
+    help: str | None = None,
+    description: str | None = None,
 ) -> cappa.Command:
     """Recursively convert a decorated runtime object into a Cappa command."""
     options: dict[str, cappa.Command] = {}
+    top_level: list[tuple[str, cappa.Command]] = []
 
     for cli_name, kind, member in _cli_members(obj):
         if kind == "command":
             options[cli_name] = command_for_callable(cli_name, member)
             continue
         if kind == "subcommands":
+            member_help, member_description = split_docstring(inspect.getdoc(member))
             options[cli_name] = command_for_object(
-                member(), name=cli_name, help=inspect.getdoc(member)
+                member(),
+                name=cli_name,
+                help=member_help,
+                description=member_description,
             )
             continue
 
@@ -198,24 +254,48 @@ def command_for_object(
             )
             for child_name, child in children.items()
         }
+        heading = getattr(member, CLI_TOP_LEVEL, None)
+        if heading is not None:
+            for child_name, child_command in group_options.items():
+                setattr(child_command.cmd_cls, CLI_HEADING, tuple(heading))
+                top_level.append((child_name, child_command))
+        member_help, member_description = split_docstring(inspect.getdoc(member))
         options[cli_name] = _group_command(
-            cli_name, group_options, inspect.getdoc(member)
+            cli_name,
+            group_options,
+            member_help,
+            description=member_description,
+            deprecated=getattr(member, CLI_DEPRECATED, False),
         )
 
+    for child_name, child_command in top_level:
+        if child_name in options:
+            raise ValueError(
+                f"The name {child_name!r} is used by more than one command: "
+                "rename the task or artefact."
+            )
+        options[child_name] = child_command
+
     command_name = name or obj.__class__.__name__.lower()
-    return _group_command(command_name, options, help or _help_for(obj))
+    return _group_command(
+        command_name, options, help or _help_for(obj), description=description
+    )
 
 
 def _help_for(obj: Any) -> str | None:
-    """An object's own ``description`` if it has one, else its class's docstring."""
+    """An object's own ``description`` if it has one, else its class docstring's first line."""
     description = getattr(obj, "description", None)
     if isinstance(description, str) and description:
         return description
-    return inspect.getdoc(obj.__class__)
+    return split_docstring(inspect.getdoc(obj.__class__))[0]
 
 
 def _group_command(
-    name: str, options: Mapping[str, cappa.Command], help: str | None
+    name: str,
+    options: Mapping[str, cappa.Command],
+    help: str | None,
+    description: str | None = None,
+    deprecated: bool | str = False,
 ) -> cappa.Command:
     schema = make_dataclass(
         f"{name.title().replace('-', '')}Command",
@@ -224,9 +304,81 @@ def _group_command(
     arguments = []
     if options:
         arguments.append(cappa.Subcommand(field_name="selected", options=options))
-    return cappa.Command(schema, name=name, arguments=arguments, help=help)
+    return cappa.Command(
+        schema,
+        name=name,
+        arguments=arguments,
+        help=help,
+        description=description,
+        deprecated=deprecated,
+    )
+
+
+class GroupedHelpFormatter(HelpFormatter):
+    """Cappa's help, with subcommands listed under the heading their schema names.
+
+    Commands without a heading stay under their group's own (Subcommands);
+    deprecated ones are marked as such.
+    """
+
+    def long(self, command: Any, prog: str) -> list[Any]:
+        arg_groups = ArgGroup.collect(command)
+        lines: list[Any] = [add_short_args(prog, arg_groups)]
+        if command.help:
+            lines.append(NewLine())
+            lines.append(Padding(Markdown(f"**{command.help}**"), self.left_padding))
+        if command.description:
+            lines.append(NewLine())
+            lines.append(Padding(Markdown(command.description), self.left_padding))
+        lines.append(self._arguments(arg_groups))
+        if command.epilog:
+            lines.append(NewLine())
+            lines.append(Padding(Markdown(command.epilog), self.left_padding))
+        return lines
+
+    def _arguments(self, arg_groups: list[ArgGroup]) -> Table:
+        table = Table(box=None, expand=False, padding=self.left_padding)
+        table.add_column(justify="left", ratio=1)
+        table.add_column(style="cappa.help", ratio=2)
+        console = Console()
+        for arg_group in arg_groups:
+            own = (0, arg_group.name)
+            sections: dict[tuple[int, str], list] = {}
+            for field_group in arg_group.field_groups:
+                if field_group.args:
+                    sections.setdefault(own, []).append(
+                        (
+                            Padding(
+                                format_arg_name(field_group, ", "), self.left_padding
+                            ),
+                            format_args(console, self, *field_group.args),
+                        )
+                    )
+                    continue
+                for option in field_group.subcommand.available_options():
+                    heading = getattr(option.cmd_cls, CLI_HEADING, own)
+                    sections.setdefault(heading, []).append(self._subcommand(option))
+            for (_, heading), rows in sorted(sections.items()):
+                table.add_row(
+                    Text(heading, style="cappa.group", justify="left"),
+                    Text(style="cappa.group"),
+                )
+                for row in rows:
+                    table.add_row(*row)
+                table.add_row()
+        return table
+
+    def _subcommand(self, option: Any) -> tuple[Padding, str | None]:
+        label = f"[cappa.subcommand]{option.real_name()}[/cappa.subcommand]"
+        if option.deprecated:
+            label += " (deprecated)"
+        return Padding(label, self.left_padding), option.help
 
 
 def invoke(obj: Any, argv: list[str] | None = None, *, name: str = "collectra"):
     """Build and invoke the recursive command tree for ``obj``."""
-    return cappa.invoke(command_for_object(obj, name=name), argv=argv)
+    return cappa.invoke(
+        command_for_object(obj, name=name),
+        argv=argv,
+        help_formatter=GroupedHelpFormatter(),
+    )

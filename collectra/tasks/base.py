@@ -26,7 +26,7 @@ from collectra.commons import (
     T,
     TaskContext,
 )
-from collectra.cli import command
+from collectra.cli import command, split_docstring
 
 
 class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
@@ -72,8 +72,8 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
 
     @classmethod
     def docstring_description(cls) -> str:
-        """The first line of the class's docstring, or of its nearest parent's."""
-        return inspect.getdoc(cls).splitlines()[0].strip()
+        """The summary of the class's docstring, or of its nearest parent's."""
+        return split_docstring(inspect.getdoc(cls))[0]
 
     def attributes_to_ignore(self) -> set:
         ignore = super().attributes_to_ignore() | {"pipeline", "context"}

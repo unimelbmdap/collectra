@@ -175,6 +175,8 @@ class Pipeline(LenientAttributes, BaseModel):
     name: str
     ext: str
     version: str
+    # What the pipeline does, shown by --help: its YAML entry's ``description``.
+    description: str = ""
     path: Path
     pipeline_metadata: dict = Field(default_factory=dict)
     node_manager: NodeGraphManager = Field(default_factory=NodeGraphManager, repr=False)
@@ -235,6 +237,8 @@ class Pipeline(LenientAttributes, BaseModel):
             ext=ext,
             version=version,
             path=Path(path) if path else Path.cwd() / str(name),
+            description=(pipeline_metadata or {}).get("description")
+            or f"The {name} Collectra Pipeline",
             pipeline_metadata={
                 **(pipeline_metadata or {}),
                 "name": name,
@@ -548,7 +552,11 @@ class Pipeline(LenientAttributes, BaseModel):
         print(f"Installed {name!r} at {bundle}")
         return bundle
 
-    @group(name="task")
+    @group(
+        name="task",
+        top_level=(1, "Tasks"),
+        deprecated="give the task's name directly, without `task` in front",
+    )
     def cli_tasks(self) -> dict[str, Task]:
         """Operate on one of the tasks in this pipeline."""
         self._ensure_workflow_connected()
@@ -556,7 +564,11 @@ class Pipeline(LenientAttributes, BaseModel):
             node.name: node.get_task() for node in self.node_manager.get_task_nodes()
         }
 
-    @group(name="artefact")
+    @group(
+        name="artefact",
+        top_level=(2, "Artefacts"),
+        deprecated="give the artefact's name directly, without `artefact` in front",
+    )
     def cli_artefacts(self) -> dict[str, object]:
         """Operate on one of the artefacts in this pipeline."""
         self._ensure_workflow_connected()
@@ -574,8 +586,15 @@ class Pipeline(LenientAttributes, BaseModel):
                 key=lambda type_: len(type_.mro()),
             )
             commands = artefact_type.cli_commands(node, self.ext)
-            tasks = [task.name for task in self.node_manager.get_parents_task(node)]
-            commands.description = artefact_type.description(tasks)
+            task_nodes = self.node_manager.get_parents_task(node)
+            sources = dict.fromkeys(  # in order, without repeats
+                source.name
+                for task_node in task_nodes
+                for source in self.node_manager.get_parents_artefact(task_node)
+            )
+            commands.description = artefact_type.description(
+                [task.name for task in task_nodes], list(sources)
+            )
             artefacts[node.name] = commands
         return artefacts
 

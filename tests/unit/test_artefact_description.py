@@ -1,4 +1,4 @@
-"""An artefact's --help says what type it is and which task makes it.
+"""An artefact's --help says what type it is, what it is made from and by which task.
 
 An input artefact, made by no task, is described as "Input <type>".
 """
@@ -41,18 +41,18 @@ def test_an_input_artefact_is_described_by_its_type(tmp_path, capsys):
     assert "Input Image" in capsys.readouterr().out
 
 
-def test_an_artefact_is_described_by_its_type_and_the_task_that_makes_it(
+def test_an_artefact_is_described_by_its_type_source_and_the_task_that_makes_it(
     tmp_path, capsys
 ):
     artefact_help(pipeline(tmp_path), "summary")
-    assert "Text made by summariser" in capsys.readouterr().out
+    assert "Text made from page by summariser" in capsys.readouterr().out
 
 
 def test_the_artefact_list_shows_each_description(tmp_path, capsys):
     artefact_help(pipeline(tmp_path))
     out = capsys.readouterr().out
     assert "Input Image" in out
-    assert "Text made by summariser" in out
+    assert "Text made from page by summariser" in out
     assert "CLI capabilities" not in out
 
 
@@ -63,18 +63,43 @@ def test_an_artefact_made_by_several_tasks_names_them_all(tmp_path, capsys):
         "output": ["summary"],
     }
     artefact_help(pipeline(tmp_path, second_summariser=second), "summary")
-    assert "Text made by summariser and second_summariser" in (capsys.readouterr().out)
+    assert "Text made from page by summariser and second_summariser" in (
+        capsys.readouterr().out
+    )
+
+
+class Combine(Task):
+    """Combine a page and its summary."""
+
+    def run(self, image: Image, text: Text) -> Text:
+        return Text(name=self.get_output_name(), data="combined")
+
+
+def test_an_artefact_made_from_several_inputs_names_them_all(tmp_path, capsys):
+    combiner = {
+        "type": f"{__name__}.Combine",
+        "input": ["page", "summary"],
+        "output": ["combined"],
+    }
+    artefact_help(pipeline(tmp_path, combiner=combiner), "combined")
+    assert "Text made from page and summary by combiner" in capsys.readouterr().out
 
 
 def test_the_artefact_base_class_gives_the_default_description():
-    assert Text.description([]) == "Input Text"
-    assert Text.description(["reader"]) == "Text made by reader"
-    assert Artefact.description(["a", "b"]) == "Artefact made by a and b"
+    assert Text.description([], []) == "Input Text"
+    assert Text.description(["reader"], ["page"]) == "Text made from page by reader"
+    assert Artefact.description(["a", "b", "c"], ["x", "y"]) == (
+        "Artefact made from x and y by a, b and c"
+    )
+
+
+def test_an_artefact_made_from_nothing_names_only_its_task():
+    assert Text.description(["generator"], []) == "Text made by generator"
 
 
 class Shouted(Text):
     @classmethod
-    def description(cls, tasks):
+    def description(cls, tasks, sources):
         return "Text in capitals"
 
 
@@ -89,3 +114,17 @@ def test_an_artefact_type_can_give_its_own_description(tmp_path, capsys):
     shout = {"type": f"{__name__}.Shout", "input": ["page"], "output": ["shouted"]}
     artefact_help(pipeline(tmp_path, shout=shout), "shouted")
     assert "Text in capitals" in capsys.readouterr().out
+
+
+def test_four_names_are_all_listed():
+    assert Text.description(["t"], ["a", "b", "c", "d"]) == (
+        "Text made from a, b, c and d by t"
+    )
+
+
+def test_more_than_four_names_list_the_first_three_and_count_the_rest():
+    sources = [f"page_{n}" for n in range(1, 7)]
+    tasks = ["one", "two", "three", "four", "five"]
+    assert Text.description(tasks, sources) == (
+        "Text made from page_1, page_2, page_3 and 3 more by one, two, three and 2 more"
+    )
