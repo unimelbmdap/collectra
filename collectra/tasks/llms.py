@@ -50,6 +50,15 @@ load_dotenv()
 
 logger = get_logger(__name__)
 
+# Added to the preamble of a task with answer_from.
+ANSWER_FROM_INSTRUCTION = (
+    "Answer with only the id of the matching entry in {lookup}, or with an empty "
+    'string ("") if no entry is clearly the same. Do not guess.'
+)
+
+# Answers that mean "no match" to a task with answer_from (lower case).
+NO_ANSWER = {"", "none", "n/a", "na", "null", "-", "no match", "unknown"}
+
 DEFAULT_SYSTEM = "You are a helpful assistant."
 DEFAULT_DELIMITER = "\n---\n"  # between the items of a many input
 # How often the model may be asked to correct an answer that does not fit.
@@ -198,6 +207,13 @@ class LLM(TextOutputTask):
             supports tool calling. With several outputs the answer is given by
             calling one more tool, whose fields are the outputs.
         max_tool_calls (int): The most lookups the model may make per prompt.
+        answer_from: The name of a lookup table with an ``id_column``. The
+            answer must then be one of its ids (``"IRN 18903"`` is read as
+            ``18903``); an answer that is not, such as ``none`` or a name, is
+            saved as an empty text, and one that is neither empty nor "none" is
+            logged. The lookup is one of the tools, and the preamble gets a
+            line asking for only the id, or "" when nothing clearly matches.
+            Only for a task with one output.
         delimiter (str): What goes between the artefacts of a many input
             (``input: genus+``), all given in the one placeholder ``{genus}``:
             texts are joined with it, and it is put between images. Default
@@ -232,6 +248,16 @@ class LLM(TextOutputTask):
         self.max_tool_calls = int(kwargs.get("max_tool_calls", 5))
         if self.max_tool_calls < 1:
             raise ValueError(f"LLM task {name!r} needs max_tool_calls >= 1")
+        self.answer_from: str | None = kwargs.get("answer_from")
+        if self.answer_from is not None:
+            if self.is_structured:
+                raise ValueError(
+                    f"LLM task {name!r}: answer_from is for a task with one output"
+                )
+            if self.answer_from not in self.tools:
+                self.tools.append(self.answer_from)
+            rule = ANSWER_FROM_INSTRUCTION.format(lookup=self.answer_from)
+            self.preamble = f"{self.preamble}\n\n{rule}" if self.preamble else rule
 
         self.system: str = kwargs.get("system", "") or DEFAULT_SYSTEM
         # The system prompt, then (once a prompt is built) the user's content.
@@ -413,6 +439,33 @@ class LLM(TextOutputTask):
                     f"Task {self.name!r} uses unknown tool {tool!r}. "
                     f"Available tools: {', '.join(sorted(resources)) or 'none'}"
                 )
+        if self.answer_from is not None and not getattr(
+            resources[self.answer_from], "ids", None
+        ):
+            raise ValueError(
+                f"Task {self.name!r} takes its answer_from {self.answer_from!r}, "
+                "which has no ids: give that lookup a table and its id_column"
+            )
+
+    def _answer_id(self, answer: str) -> str:
+        """The answer as one of the ``answer_from`` lookup's ids, or ""."""
+        lookup = self.pipeline.resource(self.answer_from)
+        value = answer.strip().strip("\"'").strip().rstrip(".").strip()
+        if lookup.id_column:
+            prefix = re.match(
+                rf"{re.escape(lookup.id_column)}\s*[:#]?\s*", value, re.IGNORECASE
+            )
+            value = value[prefix.end() :] if prefix else value
+        if value in set(lookup.ids):
+            return value
+        if value.lower() not in NO_ANSWER:
+            logger.warning(
+                "Task '%s' answered %r, which is not an id in '%s': saved as empty",
+                self.name,
+                answer,
+                self.answer_from,
+            )
+        return ""
 
     def _tool_objects(self) -> dict[str, Any]:
         """The task's tools by name, taken from the pipeline's resources."""
@@ -716,7 +769,8 @@ class LLM(TextOutputTask):
         if self.is_structured:
             return self._fields(response.output)
         output = response.output
-        return "" if output in ('""', "''") else output.strip()
+        output = "" if output in ('""', "''") else output.strip()
+        return self._answer_id(output) if self.answer_from else output
 
     def run(self, *args: Text | Image) -> Text | list[Text] | None:
         """Fill the template with ``args``, ask the model and return its answer.

@@ -74,8 +74,6 @@ Command overview
      - ``run``
    * - LLMCanonicaliser
      - ``run``
-   * - IRNResolver
-     - ``run``
    * - ImageOrienter
      - ``run``
    * - ConcatenateText

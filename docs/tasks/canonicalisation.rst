@@ -29,27 +29,9 @@ Commands: ``run`` only, with the :doc:`shared run options <index>`::
 Here ``canonicalise`` is the configured name of a
 ``collectra.LLMCanonicaliser`` task. There is no ``train`` command.
 
-IRNResolver
------------
+Finding an IRN
+--------------
 
-Resolves text to an IRN identifier from an Excel reference file. Configure
-``type: collectra.IRNResolver``, ``model``, ``source`` (the workbook),
-``card_template`` (reference-row fields), and ``query_template`` (input Text
-names). Additional controls include ``irn_column``, ``index_filters``, ``count``,
-``min_score``, and ``score_gap_eps``. The task builds or loads retrieval
-indexes, and returns empty text if it finds no accepted match.
-
-The model is only asked when the best candidate scores at least ``min_score``
-(default 0: any candidate that shares a word or trigram with the query) and, if
-``score_gap_eps`` is set, leads the second-best by at least that much. BM25
-scores are higher for better matches and depend on the reference data, so look
-at a few before choosing either value. ``score_floor``, the old maximum
-embedding distance, is no longer accepted.
-
-Commands: ``run`` only, with the shared run options::
-
-    collectra --pipeline pipeline.yaml task resolve_irn run results/page001.collectra --usage
-    collectra --pipeline pipeline.yaml task resolve_irn run --help
-
-Here ``resolve_irn`` is the configured task name. There is no standalone CLI
-command for training or rebuilding indexes.
+The ``IRNResolver`` task has been removed. To find the IRN of a taxon, party or
+site, give an :doc:`LLM <llm>` task an ``EntityLookup`` that reads the reference
+workbook, with ``answer_from`` naming it: see :ref:`llm-ids`.

@@ -28,6 +28,7 @@ dependencies = [
     "markdown (>=3.9)",
     "pytz (>=2025.2)",
     "pandas (>=2.3.3)",
+    "openpyxl (>=3.1.0)",
     "editdistance (>=0.6.0)",
     "iterative-stratification (>=0.1.9)",
     "plotly (>=5.0.0)",

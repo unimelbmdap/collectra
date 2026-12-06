@@ -28,9 +28,6 @@ _EXPORTS = {
     "ImageSegmentationYOLO": "collectra.tasks.image_segmentation.yolo",  # the former name
     "LLM": "collectra.tasks.llms",
     "LLMCanonicaliser": "collectra.tasks.canonicalisers",
-    "IRNResolver": "collectra.tasks.irn_resolvers",
-    "normalise_column_name": "collectra.tasks.irn_resolvers",
-    "render_card": "collectra.tasks.irn_resolvers",
     "OCRSuraya": "collectra.tasks.ocr",
     "OCRHuggingFace": "collectra.tasks.ocr_huggingface",
     "LineDetectorSurya": "collectra.tasks.ocr",

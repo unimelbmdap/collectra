@@ -123,7 +123,6 @@ def test_the_index_needs_no_langchain():
 
         from collectra.tasks.bm25_index import BM25Index
         import collectra.tasks.canonicalisers
-        import collectra.tasks.irn_resolvers
 
         assert BM25Index(["1"], ["apple"]).search("apple")[0][0].id == "1"
     """)

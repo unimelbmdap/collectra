@@ -191,3 +191,161 @@ def test_the_tool_says_so_when_nothing_matches(tmp_path):
 
 def test_the_tool_asks_for_a_query_when_it_is_empty(tmp_path):
     assert "query" in lookup(tmp_path).as_tool().function(query="  ").lower()
+
+
+# --- tables: a spreadsheet or CSV, with an id for each row --------------------------
+
+import pandas as pd  # noqa: E402
+
+from collectra.resources.entity_lookup import (  # noqa: E402
+    normalise_column_name,
+    render_card,
+)
+
+TAXA = pd.DataFrame(
+    {
+        "IRN": [19037, 18903, None, 19037, 18788, 90],
+        "Genus": ["Adelograptus", "Adelograptus", "Banksia", "Adelograptus", "Adelograptus", None],
+        "Species": ["antiquus", "victoriae", "serrata", "antiquus", None, None],
+        "Author String": ["(Hall, 1899)", "(Hall, 1899)", None, "(Hall, 1899)", None, None],
+        "Notes": ["Original Name = Leptograptus\nantiquus", None, None, None, None, None],
+    }
+)  # fmt: skip
+
+
+def table(tmp_path, suffix=".xlsx", frame=TAXA, **kwargs):
+    path = tmp_path / f"taxa{suffix}"
+    if suffix == ".csv":
+        frame.to_csv(path, index=False)
+    else:
+        frame.to_excel(path, index=False, sheet_name="Taxa")
+    kwargs.setdefault("id_column", "IRN")
+    return EntityLookup("taxa_lookup", file=path, **kwargs)
+
+
+@pytest.mark.parametrize("suffix", [".xlsx", ".csv"])
+def test_a_table_gives_one_entry_per_row_with_its_id(tmp_path, suffix):
+    item = table(tmp_path, suffix, card="{genus} {species} {author_string}")
+    assert item.entities == [
+        "Adelograptus antiquus (Hall, 1899)",
+        "Adelograptus victoriae (Hall, 1899)",
+        "Adelograptus",
+    ]
+    assert item.ids == [
+        "19037",
+        "18903",
+        "18788",
+    ]  # no id, repeats and no card left out
+
+
+def test_a_hit_carries_the_id_of_its_row(tmp_path):
+    hit = table(tmp_path, card="{genus} {species}").search("Adelograptus victoriae")[0]
+    assert (hit.entity, hit.id) == ("Adelograptus victoriae", "18903")
+
+
+def test_a_list_of_names_has_no_ids(tmp_path):
+    assert lookup(tmp_path).search("Monograptus")[0].id is None
+    assert lookup(tmp_path).ids == []
+
+
+def test_the_card_is_every_column_but_the_id_by_default(tmp_path):
+    item = table(tmp_path)
+    assert item.entities[0] == (
+        "Adelograptus | antiquus | (Hall, 1899) | Original Name = Leptograptus antiquus"
+    )
+
+
+def test_line_breaks_in_a_cell_become_spaces(tmp_path):
+    assert "Leptograptus antiquus" in table(tmp_path, card="{notes}").entities[0]
+
+
+def test_a_filter_keeps_the_rows_it_matches_by_the_sheets_own_column_names(tmp_path):
+    item = table(tmp_path, card="{genus}", filter="Species.isna()")
+    assert item.ids == ["18788"]
+
+
+def test_the_sheet_can_be_chosen(tmp_path):
+    assert table(tmp_path, card="{genus}", sheet="Taxa").ids[0] == "19037"
+    with pytest.raises(ValueError, match="Nope"):
+        table(tmp_path, card="{genus}", sheet="Nope")
+
+
+def test_the_id_column_may_be_given_by_its_normalised_name(tmp_path):
+    frame = TAXA.rename(columns={"IRN": "IRN (record)"})
+    item = table(tmp_path, frame=frame, id_column="irn", card="{genus}")
+    assert item.ids[0] == "19037"
+
+
+def test_a_missing_id_column_is_reported_with_the_columns_there_are(tmp_path):
+    with pytest.raises(ValueError, match="'Number'.*genus"):
+        table(tmp_path, id_column="Number")
+
+
+def test_a_table_may_have_no_id_column(tmp_path):
+    item = table(tmp_path, card="{genus} {species}", id_column=None)
+    assert item.ids == [] and "Adelograptus victoriae" in item.entities
+
+
+@pytest.mark.parametrize("setting", ["id_column", "card", "filter", "sheet"])
+def test_table_settings_are_refused_for_a_list_of_names(tmp_path, setting):
+    with pytest.raises(ValueError, match=f"{setting}.*table"):
+        lookup(tmp_path, **{setting: "IRN"})
+
+
+def test_the_tool_shows_each_candidates_id(tmp_path):
+    item = table(tmp_path, card="{genus} {species}")
+    text = item.as_tool().function(query="Adelograptus victoriae")
+    assert "IRN 18903: Adelograptus victoriae" in text.splitlines()[1]
+
+
+def test_the_tool_says_it_gives_ids(tmp_path):
+    assert "IRN" in table(tmp_path, card="{genus}").as_tool().description
+
+
+def test_with_ids_no_candidates_may_mean_no_entry(tmp_path):
+    text = table(tmp_path, card="{genus}").as_tool().function(query="zzzzqqq")
+    assert "no entry" in text
+
+
+# --- the table helpers --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("Genus Name (current)", "genus_name"),
+        ("Species:", "species"),
+        ("Locality / Site", "locality_site"),
+        ("  Date-Collected  ", "datecollected"),
+        ("__A__B__", "a_b"),
+        ("Last: (Person Details)", "last"),
+        ("Site Code: (Site Details)", "site_code"),
+    ],
+)
+def test_column_names_are_normalised(raw, expected):
+    assert normalise_column_name(raw) == expected
+
+
+def test_cards_leave_out_missing_values_and_spare_separators():
+    template = "{genus} | {species}, {author} | {year}"
+    row = {"genus": "Acacia", "species": float("nan"), "author": None, "year": 1822}
+    assert render_card(template, row) == "Acacia | 1822"
+    assert render_card("| {a} |", {"a": "x"}) == "x"
+    assert render_card("{a}{missing}", {"a": "x"}) == "x"
+    assert render_card("{a}", {"a": pd.NA}) == ""
+    assert render_card("{a}", {"a": [1, 2]}) == "[1, 2]"
+
+
+def test_cards_drop_empty_brackets_and_space_the_separator_kept():
+    row = {"genus": "Climacograptus", "subgenus": None, "species": "spiniferus"}
+    assert render_card("{genus} ({subgenus}) {species}", row) == (
+        "Climacograptus spiniferus"
+    )
+    assert render_card("{genus} [{subgenus}]", row) == "Climacograptus"
+    assert render_card("{genus} ({species})", row) == "Climacograptus (spiniferus)"
+    row = {"a": "Bendoc Group", "b": "", "c": "Late", "d": None}
+    assert render_card("{a}, {b} | {c}", row) == "Bendoc Group | Late"
+    assert render_card("{a}; {b}; {c}; {d}", row) == "Bendoc Group; Late"
+    assert render_card("{a},{b},{c}", row) == "Bendoc Group, Late"
+    assert render_card("{a} | {b}, {c}", row) == "Bendoc Group | Late"
+    assert render_card("{a}, {b}; {c}", row) == "Bendoc Group; Late"

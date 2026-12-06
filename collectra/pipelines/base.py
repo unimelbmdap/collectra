@@ -2461,7 +2461,9 @@ class Pipeline(LenientAttributes, BaseModel):
         """Check and resolve data references in configuration.
 
         If a value references another key in collectra_data, replace it with
-        the actual value.
+        the actual value. A key that is a task or resource (it has a ``type``) is
+        left as its name: such a value names it, as ``tools`` or ``answer_from``
+        does.
 
         Args:
             collectra_data: The main workflow data dictionary.
@@ -2472,7 +2474,9 @@ class Pipeline(LenientAttributes, BaseModel):
         """
         for key, value in data.items():
             if isinstance(value, str) and value in collectra_data:
-                data[key] = collectra_data[value]
+                target = collectra_data[value]
+                if not (isinstance(target, dict) and "type" in target):
+                    data[key] = target
         return data
 
     def connect(self):

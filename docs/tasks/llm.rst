@@ -140,6 +140,60 @@ answer by calling one last tool whose fields are the output nodes, so one call
 can read a whole label and check each field against its own list. With
 ``--batch-size``, prompts run their lookups side by side.
 
+Tables
+~~~~~~
+
+``file`` may also be a table, ``.xlsx``, ``.xls`` or ``.csv``, with one entity per
+row:
+
+.. code-block:: yaml
+
+    taxa_lookup:
+      type: collectra.EntityLookup
+      file: IRN/Graptolite all taxa.xlsx
+      id_column: IRN
+      card: "{genus} {subgenus} {species} {subspecies} {author_string} - {family}"
+      description: Graptolite taxa in the museum's catalogue
+
+``card`` is how each row reads to the model, a template over the column names
+made lower case, with spaces and punctuation turned to ``_`` (``Author String``
+is ``author_string``; ``Site Code: (Site Details)`` is ``site_code``). Empty
+cells are left out, with the separators around them and any brackets left
+empty (``{genus} ({subgenus}) {species}``). Without a ``card``, a row
+reads as all its columns but the id, separated by `` | ``. ``id_column`` names
+the column of each row's id; the model then sees it before each candidate
+(``IRN 18903: Adelograptus victoriae (Hall, 1899)``). Rows without an id, or
+whose id came before, are left out. ``filter`` keeps the rows that match a
+`pandas query <https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.query.html>`_
+written with the table's own column names (``filter: Species.isna()``), and
+``sheet`` picks a workbook's sheet by name or position (default the first).
+
+.. _llm-ids:
+
+Answering with an id
+~~~~~~~~~~~~~~~~~~~~
+
+``answer_from`` names a table lookup with an ``id_column``; the task's one output
+is then one of its ids, or empty:
+
+.. code-block:: yaml
+
+    taxon_irn_lookup:
+      type: collectra.LLM
+      model: YOUR_MODEL_IDENTIFIER
+      input: [genus, specific_epithet]
+      output: taxon_irn
+      answer_from: taxa_lookup
+      template: |
+        Genus: {genus}
+        Species: {specific_epithet}
+
+The lookup is added to the task's tools, and the preamble gets a line asking for
+only the id, or ``""`` when no entry clearly matches. The answer is checked
+against the table: quotes and a leading ``IRN`` are dropped, and an answer that
+is not one of the ids (``none``, a name, an id from somewhere else) is saved as
+empty. One that is neither empty nor "none" is logged as a warning.
+
 Commands
 --------
 
