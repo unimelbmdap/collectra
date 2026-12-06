@@ -103,6 +103,7 @@ def test_the_pipeline_is_described_with_its_tasks_and_artefacts(results):
     assert task["name"] == "summariser"
     assert task["description"] == "Summarise a page in one sentence."
     assert task["inputs"] == ["page"] and task["outputs"] == ["summary"]
+    assert task["inputs_given_as_lists"] == []
     assert task["settings"]["preamble"] == "Summarise the page."
     artefacts = {a["name"]: a for a in summary["artefacts"]}
     assert artefacts["page"]["description"] == "Input Image"
@@ -346,3 +347,31 @@ def test_folders_outside_the_allowed_ones_are_refused(tmp_path, folder):
     ):
         with pytest.raises(PermissionError, match="outside"):
             call()
+
+
+class Gather(Task):
+    """Gather every summary of a page."""
+
+    accepts_many = True
+
+    def run(self, summaries: Text) -> Text:
+        return Text(name=self.get_output_name(), data="gathered")
+
+
+def test_inputs_given_all_at_once_are_named(tmp_path):
+    (tmp_path / "pipeline").mkdir()
+    pipeline = Pipeline(
+        "Gathered",
+        "gth",
+        "0.1.0",
+        path=str(tmp_path / "pipeline"),
+        summariser={
+            "type": f"{__name__}.Summarise",
+            "input": "page",
+            "output": "summary",
+        },
+        gatherer={"type": f"{__name__}.Gather", "input": "summary+", "output": "all"},
+    )
+    tasks = {t["name"]: t for t in PipelineResults(pipeline).describe()["tasks"]}
+    assert tasks["gatherer"]["inputs"] == ["summary"]
+    assert tasks["gatherer"]["inputs_given_as_lists"] == ["summary"]

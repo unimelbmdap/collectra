@@ -63,8 +63,11 @@ from ..commons.results import Results, pop_header, put_header
 from ..logger import get_logger
 from ..resources.base import Resource
 from ..tasks.base import (
+    MANY,
     Task,
     TaskNode,
+    flatten_entry,
+    split_input,
 )
 from ..types.base import (
     Artefact,
@@ -1835,7 +1838,8 @@ class Pipeline(LenientAttributes, BaseModel):
         self, node: TaskNode, args: tuple, kwargs: dict, render: bool
     ):
         """Execute a single task node."""
-        if self._check_task_ready(node) != NodeStatus.READY:
+        ready = self._check_task_ready(node, single=kwargs.get("single", False))
+        if ready != NodeStatus.READY:
             logger.info(f"[yellow]Task {node.name} is not ready, skipping.[/yellow]")
             return
 
@@ -2038,19 +2042,29 @@ class Pipeline(LenientAttributes, BaseModel):
             str(node.name), color=color, fontcolor=self.COLOR_FONT
         )
 
-    def _check_task_ready(self, task_node: TaskNode) -> NodeStatus:
+    def _check_task_ready(
+        self, task_node: TaskNode, single: bool = False
+    ) -> NodeStatus:
         """Check if a task node is ready to execute.
 
         A task is ready when all its parent artefact nodes have READY status.
+        In a ``single`` run (the task alone, on saved results), a many input
+        (``name+``) that is not ready does not hold it back: saved results keep
+        no node for an output that was empty, so the input is taken as empty.
 
         Args:
             task_node: The task node to check.
+            single: Whether the task runs alone.
 
         Returns:
             The updated status of the task node.
         """
         parents = self.node_manager.get_parents_artefact(task_node)
-        if all(parent.status == NodeStatus.READY for parent in parents):
+        optional = task_node.get_task().many_inputs if single else set()
+        if all(
+            parent.status == NodeStatus.READY or parent.name in optional
+            for parent in parents
+        ):
             task_node.status = NodeStatus.READY
         return task_node.status
 
@@ -2251,7 +2265,7 @@ class Pipeline(LenientAttributes, BaseModel):
             if not isinstance(output, list):
                 output = [output]
             for result in output:
-                result.set_parents(entries)
+                result.set_parents(flatten_entry(entries))
             return output
         except Exception as e:
             logger.error(
@@ -2395,6 +2409,24 @@ class Pipeline(LenientAttributes, BaseModel):
         """
         return [io] if isinstance(io, str) else io
 
+    @staticmethod
+    def _input_names(task: Task, specs: list) -> list:
+        """The node names of a task's inputs, without the many mark (``name+``).
+
+        Raises a ValueError if the task is given a many input it cannot take.
+        """
+        names = []
+        for spec in specs:
+            name, many = split_input(spec)
+            if many and not task.accepts_many:
+                raise ValueError(
+                    f"Task {task.name!r} ({type(task).__name__}) cannot take a list "
+                    f"of artefacts for input {spec!r}: remove the {MANY!r} to run "
+                    f"it once for each {name}"
+                )
+            names.append(name)
+        return names
+
     def _check_task_io(self, io_type: str, task: Task, task_config: dict) -> list:
         """Extract IO node information from task configuration.
 
@@ -2415,6 +2447,8 @@ class Pipeline(LenientAttributes, BaseModel):
             ).items()
         )
         io = self._get_io_list(task_config.get(io_type, []))
+        if io_type == "input":
+            io = self._input_names(task, io)
         nodes: list = list()
         for item in io:
             for _, types in param_types:
@@ -2493,7 +2527,7 @@ class Pipeline(LenientAttributes, BaseModel):
         task_key = task.name
         task.pipeline = self
         relations[task_key] = {
-            "input": self._get_io_list(data.get("input", [])),
+            "input": self._input_names(task, self._get_io_list(data.get("input", []))),
             "output": self._get_io_list(data.get("output", [])),
         }
         self.node_manager.add_task_node(task_key, task)

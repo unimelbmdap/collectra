@@ -36,6 +36,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field, create_model, field_validator
 
 from collectra.cli import command
+from collectra.tasks.base import Many
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.images import Image
 from collectra.types.texts import Text
@@ -50,6 +51,7 @@ load_dotenv()
 logger = get_logger(__name__)
 
 DEFAULT_SYSTEM = "You are a helpful assistant."
+DEFAULT_DELIMITER = "\n---\n"  # between the items of a many input
 # How often the model may be asked to correct an answer that does not fit.
 RETRIES = 3
 # With the batch API: files gathered for one batch, how long a request waits
@@ -196,7 +198,13 @@ class LLM(TextOutputTask):
             supports tool calling. With several outputs the answer is given by
             calling one more tool, whose fields are the outputs.
         max_tool_calls (int): The most lookups the model may make per prompt.
+        delimiter (str): What goes between the artefacts of a many input
+            (``input: genus+``), all given in the one placeholder ``{genus}``:
+            texts are joined with it, and it is put between images. Default
+            ``"\n---\n"``.
     """
+
+    accepts_many = True
 
     def __init__(self, name: str, model: str, **kwargs):
         super().__init__(name, **kwargs)
@@ -210,6 +218,7 @@ class LLM(TextOutputTask):
         self.temperature = kwargs.get("temperature")
         self.max_tokens = kwargs.get("max_tokens", None)
         self.cache = bool(kwargs.get("cache", True))
+        self.delimiter: str = kwargs.get("delimiter", DEFAULT_DELIMITER)
         self.model = model
         self.batch_size = int(self.batch_size)  # the Task base requires >= 1
         self.batch = bool(kwargs.get("batch", False))
@@ -435,6 +444,29 @@ class LLM(TextOutputTask):
             return self.image_content(value)
         return self._add_text(value())
 
+    def _add_many(self, values: Many) -> list[dict]:
+        """The blocks for a many input: its items in order with the delimiter
+        between them, texts and delimiters next to each other joined into one
+        block. An empty input gives one empty text block."""
+        pieces: list[str | Image] = []
+        for index, value in enumerate(values):
+            if index:
+                pieces.append(self.delimiter)
+            pieces.append(value if isinstance(value, Image) else str(value()).strip())
+        blocks: list[dict] = []
+        text = ""
+        for piece in pieces:
+            if isinstance(piece, Image):
+                if text:
+                    blocks.append(self._add_text(text))
+                    text = ""
+                blocks.append(self.image_content(piece))
+            else:
+                text += piece
+        if text or not blocks:
+            blocks.append(self._add_text(text))
+        return blocks
+
     def _add_text(self, text: str) -> dict:
         text = (
             "''" if len(text.strip()) == 0 else text.strip()
@@ -473,7 +505,10 @@ class LLM(TextOutputTask):
             for arg in args:
                 key = arg.name
                 if key == item:
-                    messages.append(self._add_content(arg))
+                    if isinstance(arg, Many):
+                        messages.extend(self._add_many(arg))
+                    else:
+                        messages.append(self._add_content(arg))
                     replaced = True
                     break
             if item == "entities" and kwargs.get("entities", None):

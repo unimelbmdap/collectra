@@ -78,6 +78,30 @@ structured answer is requested.
         Read the genus and the geological age from this label.
         {label_text}
 
+Many values at once
+-------------------
+
+An input written ``name+`` gives the model every artefact of that input in one
+placeholder ``{name}``, so one prompt can weigh them together: for example, to
+consolidate the values read from several labels of one specimen. Texts are
+joined with ``delimiter`` (default ``"\n---\n"``); images are given one after
+another with the delimiter between them. An input with no artefacts on the page
+fills its placeholder with an empty value.
+
+.. code-block:: yaml
+
+    consolidator:
+      type: collectra.LLM
+      model: YOUR_MODEL_IDENTIFIER
+      input: [genus+, handwritten_data_text+]
+      output: specimen_genus
+      delimiter: "\n---\n"
+      template: |
+        The genus read from each label, separated by ---:
+        {genus}
+        The handwritten notes:
+        {handwritten_data_text}
+
 Looking things up
 -----------------
 

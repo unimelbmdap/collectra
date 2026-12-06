@@ -71,6 +71,8 @@ class PipelineResults:
                     "type": task.get_class_path(),
                     "description": task.description,
                     "inputs": [a.name for a in manager.get_parents_artefact(node)],
+                    # Each run of the task gets all of these at once, as a list.
+                    "inputs_given_as_lists": sorted(task.many_inputs),
                     "outputs": [a.name for a in manager.get_children_artefact(node)],
                     "settings": settings,
                 }
