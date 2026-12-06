@@ -21,6 +21,8 @@ TOOLS = {
     "find_values",
     "edit_value",
     "list_edits",
+    "gui_status",
+    "gui_show",
 }
 
 

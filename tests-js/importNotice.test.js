@@ -66,6 +66,8 @@ function page(api) {
         restoreArrangement: vi.fn().mockResolvedValue(undefined),
         startupActions: (initial) => ({handleParentFolderResult: Boolean(initial.provided)}),
         openInfoModal: vi.fn(),
+        // Start-up also starts following the assistant link.
+        setInterval: vi.fn(), pollAssistant: vi.fn(), ASSISTANT_POLL_MS: 1000,
     };
     vm.createContext(context);
     vm.runInContext(fn('showResult') + fn('showImportNotice') + fn('selectCollectra', 'async') + ready, context);

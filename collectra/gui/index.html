@@ -2081,6 +2081,7 @@
     <script src="deleteDialog.js"></script>
     <script src="runDialog.js"></script>
     <script src="importNotice.js"></script>
+    <script src="assistantLink.js"></script>
     <script src="instancePager.js"></script>
     <script src="collapseToggle.js"></script>
     <script src="hoverTimer.js"></script>
@@ -6808,8 +6809,31 @@
             if (panel) await panel.openDagKindTab();
         }
 
+        // ── ASSISTANT LINK: follow what Claude asks for through the MCP server ──
+        const ASSISTANT_POLL_MS = 1000;
+        let assistantBusy = false;
+        async function pollAssistant() {
+            // Leave the requests queued while a page loads: they are taken next time.
+            if (!apiReady || folderLoading || assistantBusy) return;
+            assistantBusy = true;
+            try {
+                const requests = await window.pywebview.api.take_assistant_requests();
+                await followAssistant(requests, {
+                    reload: reloadOpenPage,
+                    open: loadCollectraFolder,
+                    select: selectNode,
+                    refresh: refreshTables,
+                });
+            } catch (error) {
+                console.error('Error following the assistant:', error);
+            } finally {
+                assistantBusy = false;
+            }
+        }
+
         window.addEventListener('pywebviewready', async function() {
             apiReady = true;
+            setInterval(pollAssistant, ASSISTANT_POLL_MS);
             document.getElementById('selectCollectraBtn').disabled = false;
             // Outside the try below on purpose: theme/logo only need the live
             // pipeline object, never a selected folder, so they must load even

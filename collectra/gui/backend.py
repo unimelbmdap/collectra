@@ -133,6 +133,9 @@ class GUIBackend:
         self._yaml_path: str | None = None
         self._window = None
         self._collectra_folders: list[dict] = []
+        # What an assistant asked the window to do, for the frontend to take.
+        self._assistant_requests: list[dict] = []
+        self._assistant_lock = threading.Lock()
         self._parent_folder: str | None = None
         self._global_labels: set[str] = set()
         self._global_label_counts: dict[str, int] = {}  # {label: total_count}
@@ -1330,6 +1333,87 @@ class GUIBackend:
             "global_total": sum(self._global_label_counts.values()),
             "ext": self._extension,
         }
+
+    # --- the assistant link ---------------------------------------------------
+    # The pipeline's MCP server calls these through the local link (see
+    # assistant_link); the frontend takes the requests they queue.
+
+    def start_assistant_link(self):
+        """Serve the assistant link while the window is open; returns it to stop."""
+        from .assistant_link import AssistantLink
+
+        link = AssistantLink(
+            self._pipeline.name,
+            {
+                ("GET", "/state"): self._assistant_state,
+                ("POST", "/open"): self._assistant_open,
+                ("POST", "/changed"): self._assistant_changed,
+            },
+        )
+        link.start()
+        return link
+
+    def take_assistant_requests(self) -> list[dict]:
+        """The assistant's requests since the last call, for the frontend to follow."""
+        with self._assistant_lock:
+            requests, self._assistant_requests = self._assistant_requests, []
+        return requests
+
+    def _assistant_ask(self, request: dict) -> None:
+        with self._assistant_lock:
+            self._assistant_requests.append(request)
+
+    def _open_page(self) -> Path | None:
+        return Path(self._yaml_path).parent.resolve() if self._yaml_path else None
+
+    def _assistant_state(self, body: dict) -> dict:
+        """The page open in the window, for the assistant."""
+        page = self._open_page()
+        return {
+            "pipeline": self._pipeline.name,
+            "page": str(page) if page else None,
+            "pages": len(self._collectra_folders),
+        }
+
+    def _assistant_open(self, body: dict) -> dict:
+        """Ask the window to open a page from its list, and select an artefact."""
+        page = Path(str(body.get("page", ""))).expanduser().resolve()
+        index = next(
+            (
+                i
+                for i, folder in enumerate(self._collectra_folders)
+                if Path(folder["path"]).resolve() == page
+            ),
+            None,
+        )
+        if index is None:
+            raise ValueError(
+                f"{page} is not in the GUI's list of pages: "
+                "open its folder in the GUI first"
+            )
+        request = {"action": "open", "index": index}
+        artefact = body.get("artefact") or None
+        if artefact:
+            graph = CollectraGraph.from_collectra_file(CollectraFile.from_data(page))
+            if graph.get_node(artefact) is not None:
+                request["label"] = graph.get_label(artefact)
+            elif artefact in graph.get_unique_labels():
+                request["label"] = artefact
+            else:
+                raise ValueError(f"No artefact {artefact!r} on this page")
+        self._assistant_ask(request)
+        return {"shown": True, "page": str(page), "artefact": artefact}
+
+    def _assistant_changed(self, body: dict) -> dict:
+        """A page's results changed: reload it if it is open, so no save in the
+        window writes its old values back; otherwise refresh the tables."""
+        page = Path(str(body.get("page", ""))).expanduser().resolve()
+        with self._text_save_lock:
+            reloaded = page == self._open_page()
+            if reloaded:
+                self._load_yaml(self._yaml_path)
+        self._assistant_ask({"action": "reload" if reloaded else "refresh"})
+        return {"reloaded": reloaded}
 
     def load_collectra_folder(self, index: int) -> dict:
         """
@@ -3035,7 +3119,11 @@ def start(
 
     from .native_menu import arrange_native_menu, build_native_menu
 
-    webview.start(func=on_started, debug=debug, menu=build_native_menu(window))
+    link = api.start_assistant_link()
+    try:
+        webview.start(func=on_started, debug=debug, menu=build_native_menu(window))
+    finally:
+        link.stop()
     if api._restart_requested:
         import os
         import sys
