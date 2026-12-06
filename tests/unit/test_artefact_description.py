@@ -128,3 +128,10 @@ def test_more_than_four_names_list_the_first_three_and_count_the_rest():
     assert Text.description(tasks, sources) == (
         "Text made from page_1, page_2, page_3 and 3 more by one, two, three and 2 more"
     )
+
+
+def test_a_node_without_an_artefact_type_is_a_plain_artefact():
+    class Node:
+        types = {str}
+
+    assert Pipeline.artefact_type(Node()) is Artefact

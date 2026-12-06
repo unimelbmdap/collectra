@@ -1,0 +1,316 @@
+"""Describe a pipeline, and read, find and edit its results, for an MCP server.
+
+Every edit is written to the page's results and recorded, with the old value
+and a reason, in the page's edits file (``EDITS_FILE``).
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import tempfile
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import yaml
+from PIL import Image as PILImage
+
+from collectra.commons.files import CollectraFile
+from collectra.display import DisplayContext
+from collectra.gui.data_display import CollectraGraph
+from collectra.types.base import ArtefactNode
+from collectra.types.images import Image
+from collectra.types.texts import Text
+from collectra.utils import load_class_from_string, resolve_files
+
+if TYPE_CHECKING:
+    from collectra.pipelines.base import Pipeline
+
+RESULTS_FILE = "results.yaml"
+EDITS_FILE = "edits.yaml"
+EDITED_BY = "Claude (MCP)"
+
+
+class PipelineResults:
+    """A pipeline's description and its results folders, for reading and editing.
+
+    Args:
+        pipeline: the pipeline whose results these are.
+        roots: if given, only folders inside these may be read or edited.
+    """
+
+    # Images are made no larger than this on their longest side before they
+    # are sent: enough to read a label, small enough to send quickly.
+    MAX_IMAGE_EDGE = 1568
+
+    def __init__(self, pipeline: Pipeline, roots: list[Path] | None = None):
+        self.pipeline = pipeline
+        self.roots = [Path(root).expanduser().resolve() for root in roots or []]
+        self._lock = threading.Lock()
+
+    # --- describing the pipeline ------------------------------------------------
+
+    def describe(self) -> dict[str, Any]:
+        """The pipeline's description, tasks and artefacts, as plain data."""
+        pipeline = self.pipeline
+        pipeline._ensure_workflow_connected()
+        manager = pipeline.node_manager
+        tasks = []
+        for node in manager.get_task_nodes():
+            task = node.get_task()
+            settings = {
+                key: value
+                for key, value in task.serialize().items()
+                if key not in {"type", "name", "description", "input", "output"}
+            }
+            tasks.append(
+                {
+                    "name": node.name,
+                    "type": task.get_class_path(),
+                    "description": task.description,
+                    "inputs": [a.name for a in manager.get_parents_artefact(node)],
+                    "outputs": [a.name for a in manager.get_children_artefact(node)],
+                    "settings": settings,
+                }
+            )
+        artefacts = []
+        for node in manager.get_artefact_nodes():
+            artefact_type = pipeline.artefact_type(node)
+            made_by, made_from = pipeline.artefact_makers(node)
+            artefacts.append(
+                {
+                    "name": node.name,
+                    "type": artefact_type.__name__,
+                    "description": artefact_type.description(made_by, made_from),
+                    "made_by": made_by,
+                    "made_from": made_from,
+                }
+            )
+        return {
+            "name": pipeline.name,
+            "description": pipeline.description,
+            "version": pipeline.version,
+            "results_folder_extension": f".{pipeline.ext}",
+            "tasks": tasks,
+            "artefacts": artefacts,
+        }
+
+    # --- listing and reading pages ------------------------------------------------
+
+    def pages(self, folder: str | Path, offset: int = 0, limit: int = 100) -> dict:
+        """The results folders (pages) in a folder, in name order, a part at a time."""
+        folder = self._allowed(folder)
+        found = [
+            path
+            for path in resolve_files([folder], [f".{self.pipeline.ext}"])
+            if path.is_dir()
+        ]
+        part = found[offset : offset + limit] if limit > 0 else found[offset:]
+        return {
+            "total": len(found),
+            "offset": offset,
+            "pages": [{"page": path.name, "path": str(path)} for path in part],
+        }
+
+    def read(self, page: str | Path) -> dict:
+        """A page's artefacts: each one's id, label, type and parents, and a
+        text's value. Images are marked ``image: true``: see ``image``."""
+        page = self._page(page)
+        graph, records = self._graph(page)
+        context = DisplayContext(records, page)
+        artefacts = []
+        for node_id in graph.nodes:
+            node = graph.get_node(node_id)
+            entry = {
+                "id": node_id,
+                "label": node.label,
+                "type": node.type,
+                "parents": graph.parents(node_id),
+            }
+            kind = self._kind(node.type)
+            if kind is Text:
+                entry["value"] = self._text(context, records, node_id)
+            elif kind is Image:
+                entry["image"] = True
+            artefacts.append(entry)
+        return {
+            "page": page.name,
+            "path": str(page),
+            "artefacts": artefacts,
+            "edits": len(self.edits(page)),
+        }
+
+    def image(self, page: str | Path, artefact: str) -> tuple[bytes, str]:
+        """An image artefact as JPEG (or PNG for masks) bytes, cropped and turned
+        upright as the pipeline sees it, and made smaller if it is large."""
+        page = self._page(page)
+        graph, _ = self._graph(page)
+        node_id = self._resolve(graph, artefact)
+        node = graph.get_node(node_id)
+        cls_ = load_class_from_string(node.type)
+        if not issubclass(cls_, Image):
+            raise ValueError(f"{artefact!r} is not an image: it is a {node.type}")
+        loaded = ArtefactNode(node.label, types={cls_})
+        loaded.process(node.label, page)
+        item = loaded.items[node_id]
+        format = "png" if "Segmentation" in cls_.__name__ else "jpeg"
+        with tempfile.TemporaryDirectory() as folder:
+            # PNG takes any image (a JPEG file cannot hold transparency).
+            path = Path(folder) / "image.png"
+            item.extract(path)
+            image = PILImage.open(path)
+            image.load()
+        if max(image.size) > self.MAX_IMAGE_EDGE:
+            image.thumbnail((self.MAX_IMAGE_EDGE, self.MAX_IMAGE_EDGE))
+        buffer = io.BytesIO()
+        if format == "jpeg" and image.mode not in ("RGB", "L"):
+            image = image.convert("RGB")
+        image.save(buffer, format=format.upper())
+        return buffer.getvalue(), format
+
+    # --- finding values --------------------------------------------------------------
+
+    def find(
+        self, folder: str | Path, label: str, pattern: str, regex: bool = False
+    ) -> list[dict]:
+        """The values of an artefact, across the pages in a folder, that contain
+        ``pattern`` (ignoring case), or match it as a regular expression."""
+        matcher = re.compile(pattern if regex else re.escape(pattern), re.IGNORECASE)
+        found = []
+        for listed in self.pages(folder, limit=0)["pages"]:
+            page = Path(listed["path"])
+            for artefact in self.read(page)["artefacts"]:
+                value = artefact.get("value")
+                if artefact["label"] != label or value is None:
+                    continue
+                if matcher.search(value):
+                    found.append(
+                        {
+                            "page": page.name,
+                            "path": str(page),
+                            "id": artefact["id"],
+                            "value": value,
+                        }
+                    )
+        return found
+
+    # --- editing ----------------------------------------------------------------------
+
+    def edit(self, page: str | Path, artefact: str, value: str, reason: str) -> dict:
+        """Set a text artefact's value, given by id or by label, and record the
+        change with the old value and the reason."""
+        if not reason.strip():
+            raise ValueError("Give a reason for the edit: it is kept with the record")
+        page = self._page(page)
+        with self._lock:
+            collectra_file = CollectraFile.from_data(page)
+            graph = CollectraGraph.from_collectra_file(collectra_file)
+            records = self._records(graph)
+            node_id = self._resolve(graph, artefact)
+            node = graph.get_node(node_id)
+            if self._kind(node.type) is not Text:
+                raise ValueError(
+                    f"{artefact!r} is not a text: it is a {node.type}, "
+                    "and only texts can be edited"
+                )
+            context = DisplayContext(records, page)
+            old = self._text(context, records, node_id)
+            if old == value:
+                return {"changed": False, "id": node_id, "old": old, "new": value}
+            path = context.text_path(node_id)
+            if path:
+                path.write_text(value, encoding="utf-8")
+            else:
+                graph.set_data(node_id, value)
+                collectra_file.data = graph.to_data()
+                collectra_file.save()
+            self._record(page, node.label, node_id, old, value, reason)
+        return {"changed": True, "id": node_id, "old": old, "new": value}
+
+    def edits(self, page: str | Path) -> list[dict]:
+        """The recorded edits of a page, oldest first."""
+        path = self._page(page) / EDITS_FILE
+        if not path.is_file():
+            return []
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or []
+
+    # --- helpers ----------------------------------------------------------------------
+
+    def _record(self, page, label, node_id, old, new, reason) -> None:
+        records = self.edits(page)
+        records.append(
+            {
+                "time": datetime.now().isoformat(timespec="seconds"),
+                "by": EDITED_BY,
+                "artefact": label,
+                "id": node_id,
+                "old": old,
+                "new": new,
+                "reason": reason.strip(),
+            }
+        )
+        (page / EDITS_FILE).write_text(
+            yaml.safe_dump(records, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+
+    def _allowed(self, path: str | Path) -> Path:
+        path = Path(path).expanduser().resolve()
+        if self.roots and not any(path.is_relative_to(root) for root in self.roots):
+            allowed = ", ".join(str(root) for root in self.roots)
+            raise PermissionError(f"{path} is outside the allowed folders: {allowed}")
+        return path
+
+    def _page(self, page: str | Path) -> Path:
+        page = self._allowed(page)
+        if not (page / RESULTS_FILE).is_file():
+            raise ValueError(f"{page} is not a results folder: it has no results file")
+        return page
+
+    @staticmethod
+    def _graph(page: Path) -> tuple[CollectraGraph, dict]:
+        graph = CollectraGraph.from_collectra_file(CollectraFile.from_data(page))
+        return graph, PipelineResults._records(graph)
+
+    @staticmethod
+    def _records(graph: CollectraGraph) -> dict:
+        return {
+            node_id: {**graph.get_node(node_id).model_dump(), "label": node.label}
+            for node_id in graph.nodes
+            if (node := graph.get_node(node_id))
+        }
+
+    @staticmethod
+    def _resolve(graph: CollectraGraph, artefact: str) -> str:
+        if graph.get_node(artefact) is not None:
+            return artefact
+        ids = [i for i in graph.nodes if graph.get_label(i) == artefact]
+        if not ids:
+            raise ValueError(f"No artefact {artefact!r} on this page")
+        if len(ids) > 1:
+            raise ValueError(
+                f"The page has {len(ids)} artefacts labelled {artefact!r}: "
+                f"give one by its id ({', '.join(ids)})"
+            )
+        return ids[0]
+
+    @staticmethod
+    def _kind(type_path: str) -> type | None:
+        try:
+            cls_ = load_class_from_string(type_path)
+        except Exception:
+            return None  # an unknown type is neither a text nor an image
+        for kind in (Text, Image):
+            if isinstance(cls_, type) and issubclass(cls_, kind):
+                return kind
+        return None
+
+    @staticmethod
+    def _text(context: DisplayContext, records: dict, node_id: str) -> str:
+        path = context.text_path(node_id)
+        if path:
+            return path.read_text(encoding="utf-8")
+        record = records[node_id]
+        return "" if record.get("path") else str(record.get("data") or "")

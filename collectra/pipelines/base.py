@@ -429,6 +429,17 @@ class Pipeline(LenientAttributes, BaseModel):
         self._ensure_workflow_connected()
         start(pipeline=self, debug=debug, inputs=inputs, max_pixels=max_pixels)
 
+    @command(name="mcp")
+    def cli_mcp(self, *folders: Path) -> None:
+        """Serve this pipeline to Claude as an MCP server, over stdin and stdout.
+
+        Given folders, only the results inside them can be read or edited.
+        Add it to Claude Code with: claude mcp add NAME -- NAME mcp FOLDER
+        """
+        from collectra.mcp_server import server
+
+        server.build_server(self, roots=list(folders) or None).run("stdio")
+
     @command(name="partition")
     def cli_partition(
         self,
@@ -574,29 +585,37 @@ class Pipeline(LenientAttributes, BaseModel):
         self._ensure_workflow_connected()
         artefacts: dict[str, object] = {}
         for node in self.node_manager.get_artefact_nodes():
-            artefact_types = [
-                type_ for type_ in node.types if issubclass(type_, Artefact)
-            ]
-            if not artefact_types:
-                continue
-            # IO inference can add a base and a more-specific type to a node.
-            # Prefer the most specific class so its CLI capabilities win.
-            artefact_type = max(
-                artefact_types,
-                key=lambda type_: len(type_.mro()),
-            )
+            artefact_type = self.artefact_type(node)
             commands = artefact_type.cli_commands(node, self.ext)
-            task_nodes = self.node_manager.get_parents_task(node)
-            sources = dict.fromkeys(  # in order, without repeats
-                source.name
-                for task_node in task_nodes
-                for source in self.node_manager.get_parents_artefact(task_node)
-            )
             commands.description = artefact_type.description(
-                [task.name for task in task_nodes], list(sources)
+                *self.artefact_makers(node)
             )
             artefacts[node.name] = commands
         return artefacts
+
+    @staticmethod
+    def artefact_type(node) -> type:
+        """The artefact class of a node: the most specific, or Artefact if it has none."""
+        artefact_types = [
+            type_
+            for type_ in node.types
+            if isinstance(type_, type) and issubclass(type_, Artefact)
+        ]
+        if not artefact_types:
+            return Artefact
+        # IO inference can add a base and a more-specific type to a node.
+        # Prefer the most specific class so its CLI capabilities win.
+        return max(artefact_types, key=lambda type_: len(type_.mro()))
+
+    def artefact_makers(self, node) -> tuple[list[str], list[str]]:
+        """The tasks that make an artefact, and the artefacts they make it from."""
+        task_nodes = self.node_manager.get_parents_task(node)
+        sources = dict.fromkeys(  # in order, without repeats
+            source.name
+            for task_node in task_nodes
+            for source in self.node_manager.get_parents_artefact(task_node)
+        )
+        return [task.name for task in task_nodes], list(sources)
 
     def task(self, task_name: str) -> dict:
         """Get a task from the workflow by name.
