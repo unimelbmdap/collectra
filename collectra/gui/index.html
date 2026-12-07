@@ -225,6 +225,99 @@
             color: var(--app-fg-bright, #e6e6e6);
             background: rgba(var(--app-primary-rgb, 240, 146, 38), 0.2);
         }
+        /* Chat: the conversation fills the panel, the message box sits below. */
+        .chat-tab-content {
+            display: none;
+            flex-direction: column;
+            width: 100%;
+            height: 100%;
+            min-height: 0;
+            font-size: 13px;
+        }
+        .chat-header, .chat-form {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            padding: 6px 8px;
+        }
+        .chat-header { border-bottom: 1px solid var(--app-border, #2a2a2a); }
+        .chat-form { border-top: 1px solid var(--app-border, #2a2a2a); align-items: flex-end; }
+        .chat-model {
+            flex: 1;
+            min-width: 0;
+            background: var(--app-surface, #121212);
+            color: var(--app-fg, #cfcfcf);
+            border: 1px solid var(--app-border, #2a2a2a);
+            border-radius: 4px;
+            padding: 3px 6px;
+            font-size: 12px;
+        }
+        .chat-cost { color: var(--app-fg-muted, #8a9698); font-size: 12px; white-space: nowrap; }
+        .chat-log {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .chat-message {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            padding: 6px 9px;
+            border-radius: 6px;
+            max-width: 92%;
+            user-select: text;
+        }
+        .chat-user {
+            align-self: flex-end;
+            background: rgba(var(--app-primary-rgb, 240, 146, 38), 0.18);
+        }
+        .chat-assistant { align-self: flex-start; background: var(--app-surface, #121212); }
+        .chat-tool { color: var(--app-fg-muted, #8a9698); font-size: 12px; display: flex; gap: 6px; }
+        .chat-tool-ok .chat-tool-mark { color: #4caf50; }
+        .chat-tool-failed .chat-tool-mark, .chat-error { color: #e57373; }
+        .chat-tool-detail { font-style: italic; }
+        .chat-note { color: var(--app-fg-muted, #8a9698); font-style: italic; }
+        .chat-approval, .chat-restart {
+            border: 1px solid rgba(var(--app-primary-rgb, 240, 146, 38), 0.6);
+            border-radius: 6px;
+            padding: 6px 9px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .chat-restart { flex-direction: row; align-items: center; justify-content: space-between; }
+        .chat-approval-buttons { display: flex; gap: 6px; align-items: center; font-weight: bold; }
+        .chat-approval-decided { color: var(--app-fg-muted, #8a9698); }
+        .chat-problem { color: #e57373; padding: 0 8px; font-size: 12px; }
+        .chat-problem:empty { display: none; }
+        .chat-input {
+            flex: 1;
+            resize: vertical;
+            min-height: 36px;
+            background: var(--app-surface, #121212);
+            color: var(--app-fg, #cfcfcf);
+            border: 1px solid var(--app-border, #2a2a2a);
+            border-radius: 4px;
+            padding: 5px 7px;
+            font: inherit;
+        }
+        .chat-btn {
+            background: var(--app-surface, #121212);
+            color: var(--app-fg, #cfcfcf);
+            border: 1px solid var(--app-border, #2a2a2a);
+            border-radius: 4px;
+            padding: 3px 10px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .chat-btn-primary {
+            background: rgba(var(--app-primary-rgb, 240, 146, 38), 0.85);
+            color: var(--app-primary-fg, #111);
+            border-color: transparent;
+        }
         /* Table view: fills its panel, the refresh button sits in the corner. */
         .table-tab-content {
             display: none;
@@ -2088,6 +2181,7 @@
     <script src="lineage.js"></script>
     <script src="tabContextMenu.js"></script>
     <script src="tableView.js"></script>
+    <script src="chatView.js"></script>
     <script src="shiftDraw.js"></script>
     <script src="sourceControl.js"></script>
     <script src="settingsDialog.js"></script>
@@ -2177,6 +2271,11 @@
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="2" y="2.5" width="12" height="11" rx="1.5"/>
                         <path d="M2 6.5h12M2 10h12M6.5 6.5v7"/>
+                    </svg>
+                </button>
+                <button class="panel-toolbar-btn" id="chatToolbarBtn" onclick="openChatTab()" title="Chat with the assistant" aria-label="Chat with the assistant">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2.5 3.5h11v7.5h-6.5l-3 2.5v-2.5h-1.5z"/>
                     </svg>
                 </button>
                 <button class="panel-toolbar-btn" id="exportCsvToolbarBtn" onclick="exportTableCsv()" title="Export table as CSV" aria-label="Export table as CSV">
@@ -4238,6 +4337,15 @@
                 onPanelTabsChanged(this);
             }
 
+            openChatKindTab() {
+                const existing = this.panel.tabs.find((t) => t.kind === 'chat');
+                if (existing) { this.activateTab(existing.id); return; }
+                this.panel.addTab(new Tab({ id: 'tab' + (nextTabId++), nodeId: null, label: 'Chat', kind: 'chat' }));
+                this.renderTabStripView();
+                this.showActiveTabContent();
+                onPanelTabsChanged(this);
+            }
+
             closeTab(tabId) {
                 const closingTab = this.panel.getTab(tabId);
                 if (this.windowRef) {
@@ -4248,6 +4356,7 @@
                 this.renderTabStripView();
                 if (closingTab && closingTab.kind === 'dag') this.destroyDagTab();
                 if (closingTab && closingTab.kind === 'table') this.destroyTableTab();
+                if (closingTab && closingTab.kind === 'chat') this.destroyChatTab();
                 this.showActiveTabContent();
                 onPanelTabsChanged(this);
             }
@@ -4256,6 +4365,20 @@
                 const tab = this.panel.getActiveTab();
                 this.renderPager();
                 if (!tab || tab.kind !== 'table') this.hideTableTab();
+                if (!tab || tab.kind !== 'chat') this.hideChatTab();
+                if (tab && tab.kind === 'chat') {
+                    this.clearHeader();
+                    this.selectedNodeId = null;
+                    if (this.dagContainerEl) {
+                        this.dagContainerEl.style.display = 'none';
+                        if (this.contentEl) this.contentEl.style.display = 'flex';
+                    } else if (this.dagTabEls) {
+                        this.dagTabEls.contentEl.style.display = 'none';
+                    }
+                    this.renderChatTab();
+                    this.syncDagHighlights();
+                    return;
+                }
                 if (tab && tab.kind === 'table') {
                     this.clearHeader();
                     this.selectedNodeId = null;
@@ -4427,6 +4550,41 @@
                 el.textContent = text;
                 clearTimeout(this._tableStatusTimer);
                 this._tableStatusTimer = setTimeout(() => { el.textContent = ''; }, 6000);
+            }
+
+            // The chat is drawn into its own element, made the first time,
+            // beside the table's in this panel's content body.
+            hideChatTab() {
+                if (this._chatEl) this._chatEl.style.display = 'none';
+            }
+
+            renderChatTab() {
+                if (!this.tableEls) return;
+                if (this.el.placeholder)  this.el.placeholder.style.display  = 'none';
+                if (this.el.imageDisplay) this.el.imageDisplay.style.display = 'none';
+                if (this.el.textDisplay)  this.el.textDisplay.style.display  = 'none';
+                if (this.el.contentDiv)   this.el.contentDiv.style.display   = 'none';
+                if (!this._chatEl) {
+                    this._chatEl = document.createElement('div');
+                    this._chatEl.className = 'chat-tab-content';
+                    this.tableEls.contentEl.parentElement.appendChild(this._chatEl);
+                }
+                this._chatEl.style.display = 'flex';
+                if (!this._chatView) {
+                    this._chatView = createChatView({
+                        rootEl: this._chatEl,
+                        api: window.pywebview.api,
+                        selected: () => chatSelectedNode(),
+                        restart: restartForChat,
+                    });
+                } else {
+                    this._chatView.refresh();
+                }
+            }
+
+            destroyChatTab() {
+                if (this._chatView) { this._chatView.destroy(); this._chatView = null; }
+                if (this._chatEl) { this._chatEl.remove(); this._chatEl = null; }
             }
 
             destroyTableTab() {
@@ -5520,6 +5678,37 @@
         function openTableTab() {
             const panel = openingPanel();
             if (panel) panel.openTableKindTab();
+        }
+
+        // Toolbar chat icon — opens the chat with the assistant in the focused
+        // panel, or switches to it if already open, same as the table icon.
+        function openChatTab() {
+            const panel = openingPanel();
+            if (panel) panel.openChatKindTab();
+        }
+
+        // The artefact the curator is looking at, for the chat: the node shown
+        // in the focused panel, or else in any panel.
+        function chatSelectedNode() {
+            const focused = panelControllers[focusedPanel];
+            if (focused && focused.selectedNodeId) return focused.selectedNodeId;
+            const shown = Object.values(panelControllers).find((c) => c.selectedNodeId);
+            return shown ? shown.selectedNodeId : '';
+        }
+
+        // The chat's Restart button, after the assistant changed this window's
+        // pipeline: save the edits and the layout, then restart.
+        async function restartForChat() {
+            try {
+                await Promise.all(Object.values(panelControllers).map((controller) =>
+                    controller.textAutosave?.flush() || controller._pendingTextSave));
+                const layout = await window.pywebview.api.save_arrangement(currentArrangement());
+                if (!layout.success) throw new Error(layout.error || 'Could not save the layout.');
+                const result = await window.pywebview.api.restart_gui();
+                if (!result.success) throw new Error(result.error);
+            } catch (error) {
+                alert('Could not restart: ' + error.message);
+            }
         }
 
         // Toolbar export icon — the native save dialog, then the table as a

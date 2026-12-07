@@ -374,6 +374,22 @@ class Pipeline(LenientAttributes, BaseModel):
         self.usage.print_summary()
 
     @property
+    def run_errors(self) -> list[dict[str, str]]:
+        """What went wrong in the latest run, each as the task (empty when a
+        whole file failed), the file (empty when the whole run failed) and
+        the error."""
+        return [
+            *(
+                {"task": "", "file": file, "error": error}
+                for file, error in self._run_errors
+            ),
+            *(
+                {"task": task, "file": file, "error": error}
+                for task, file, error in self._failures
+            ),
+        ]
+
+    @property
     def usage(self) -> UsageLedger:
         """The LLM tokens and cost of the latest run, by task."""
         return self._usage

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import webview
 
 from collectra.commons.files import CollectraFile
+from collectra.gui.chat_api import ChatAPI
 
 from . import run_log
 from .data_display import CollectraAnnotationNode, CollectraGraph, NodeDisplayValue
@@ -99,7 +100,7 @@ def _crashed_report(plan, error: BaseException):
     )
 
 
-class GUIBackend:
+class GUIBackend(ChatAPI):
     """
     API class exposed to JavaScript via pywebview.
 

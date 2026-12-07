@@ -233,6 +233,38 @@ class PipelineDefinition:
         _write_atomically(file, definition.text)
         return definition
 
+    @classmethod
+    def from_example(
+        cls, folder: str | Path, example: Any, name: str, description: str, ext: str
+    ) -> PipelineDefinition:
+        """Start a pipeline in ``folder`` from a recipe (a ``registry.Example``):
+        its pipeline file, comments and all, and the files it uses, with the
+        pipeline's own entry made this one's."""
+        import shutil
+
+        folder = Path(folder).expanduser().resolve()
+        if (folder / PIPELINE_FILE).exists():
+            raise DefinitionError(f"{folder} already has a pipeline")
+        folder.mkdir(parents=True, exist_ok=True)
+        for source in sorted(Path(example.folder).iterdir()):
+            if source.is_file() and source.name != "recipe.yaml":
+                shutil.copy2(source, folder / source.name)
+        definition = cls.load(folder)
+        attributes = {"ext": ext, "version": "1.0", "description": description}
+        blocks = []
+        for block in definition._blocks:
+            if block.name == definition.name:
+                document = _rt_yaml().load(block.body)
+                entry = document[definition.name]
+                entry.update(attributes)
+                body = _dump({name: entry}, _sequence_offset(block.body) or 0)
+                block = _Block(name, block.lead, body)
+            blocks.append(block)
+        text = "".join(b.lead + b.body for b in blocks) + definition._tail
+        definition._set_text(text)
+        definition.save()
+        return definition
+
     def _set_text(self, text: str) -> None:
         try:
             data = _rt_yaml().load(text) or CommentedMap()
@@ -364,6 +396,33 @@ class PipelineDefinition:
         import graphviz
 
         return graphviz.Source(self.dot()).pipe(format="png")
+
+    # --- editing the pipeline's own entry -----------------------------------------
+
+    def update_pipeline(
+        self,
+        settings: dict | None = None,
+        unset: list[str] | tuple[str, ...] = (),
+        reason: str = "",
+    ) -> list:
+        """Change the pipeline's own attributes, such as its description,
+        version or results-folder extension (``ext``)."""
+        self._reload()
+        return self._update(
+            "update_pipeline",
+            self.name,
+            EntryKind.PIPELINE,
+            dict(settings or {}),
+            unset,
+            reason,
+        )
+
+    def rename_pipeline(self, new_name: str, reason: str = "") -> list:
+        """Give the pipeline a new name."""
+        self._reload()
+        return self._rename(
+            "rename_pipeline", self.name, new_name, EntryKind.PIPELINE, reason
+        )
 
     # --- editing tasks ------------------------------------------------------------
 

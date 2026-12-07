@@ -123,6 +123,13 @@ class EntityLookup(Resource):
     without an id, or with an id seen before, are left out.
     """
 
+    example = """\
+genera_lookup:
+  type: collectra.EntityLookup
+  file: genera.txt
+  description: Genus names known in the collection. Not every genus is here.
+"""
+
     file: Path = Field(
         description="The known values: a text file with one per line, or a "
         "table (.xlsx, .xls or .csv) with one per row."

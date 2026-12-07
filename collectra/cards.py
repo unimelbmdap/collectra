@@ -19,8 +19,12 @@ from collectra.cli import split_docstring
 from collectra.tasks.metadata import Requirement, TaskCategory
 
 __all__ = [
+    "ResourceCard",
+    "ResourceSummary",
     "TaskCard",
     "TaskSummary",
+    "resource_card",
+    "resource_summaries",
     "run_types",
     "setting_type",
     "task_card",
@@ -201,4 +205,51 @@ def task_card(task: str | type) -> TaskCard:
         settings=_settings_schema(task_class),
         example=task_class.example,
         package=registry.task_package(short.type) if short.type in entries else "",
+    )
+
+
+class ResourceSummary(BaseModel):
+    """The short form of a resource's card, for a list of resources."""
+
+    type: str
+    summary: str
+
+
+class ResourceCard(ResourceSummary):
+    """Everything said about a kind of resource, such as a lookup.
+
+    Attributes:
+        type: What a pipeline file writes as the resource's ``type``.
+        summary: What it is for, in one line.
+        details: The rest of its docstring.
+        settings: The JSON Schema of its settings.
+        example: A minimal pipeline entry for it, in YAML.
+        package: The installed package it comes from.
+    """
+
+    details: str
+    settings: dict[str, Any]
+    example: str
+    package: str
+
+
+def resource_summaries() -> list[ResourceSummary]:
+    """The short card of every installed resource, in name order."""
+    return [
+        ResourceSummary(type=name, summary=_docstring(registry.load_resource(name))[0])
+        for name in registry.resource_entries()
+    ]
+
+
+def resource_card(name: str) -> ResourceCard:
+    """The full card of the resource registered as ``name``."""
+    resource_class = registry.load_resource(name)
+    summary, details = _docstring(resource_class)
+    return ResourceCard(
+        type=name,
+        summary=summary,
+        details=details,
+        settings=_settings_schema(resource_class),
+        example=resource_class.example,
+        package=registry.resource_package(name),
     )

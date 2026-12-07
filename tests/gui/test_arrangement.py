@@ -305,3 +305,12 @@ class TestCollapsed:
         )
 
         assert store.read()["collapsed"] == ["top"]
+
+
+def test_a_chat_tab_is_kept():
+    arrangement = {
+        "version": 1,
+        "panels": {"bottom": {"active": 0, "tabs": [{"kind": "chat", "x": 1}]}},
+    }
+    tabs = sanitize_arrangement(arrangement)["panels"]["bottom"]["tabs"]
+    assert tabs == [{"kind": "chat"}]

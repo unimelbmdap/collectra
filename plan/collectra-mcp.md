@@ -1,6 +1,7 @@
 # Plan: a Collectra MCP for building pipelines
 
-Status: agreed 2026-12-07. Phases 1 (1a–1f), 2 and 3 done 2026-12-07; phase 4 next.
+Status: agreed 2026-12-07. Phases 1 (1a–1f), 2, 3, 4 and 5 done 2026-12-07
+(5 without the general window and the smaller-model tool lists); phase 6 next.
 
 ## Goal
 
@@ -319,6 +320,46 @@ private paths, model files or catalogue data.
 
 ## Phase 4: The builder MCP server
 
+### Done (2026-12-07)
+
+- **The tool framework**, `collectra/assistant/tools/__init__.py`. A toolset
+  is a class whose tools are methods marked `@tool(ToolKind.READ | EDIT |
+  RUN)`. A tool's typed signature and docstring are its schema and
+  description; both MCP and pydantic-ai read signatures, so no separate
+  pydantic input models were needed. Tools return plain data or an
+  `ImageResult`, and raise `ToolFailure` (or another of `TOOL_ERRORS`).
+- **The MCP adapter**, `collectra/mcp_server/adapter.py`. `add_tools(server,
+  toolset)` gives each tool its annotations (a run is open-world, since it
+  may call a paid model), turns errors into messages in plain words, and
+  `ImageResult` into an MCP image.
+- **`ResultsTools`**, `collectra/assistant/tools/results.py`, holds the
+  per-pipeline results tools moved out of `server.py`, which is now the
+  adapter alone. The existing server tests pass unchanged.
+- **`BuilderTools`**, `collectra/assistant/tools/builder.py`, has the tools
+  in the table below, plus `update_pipeline` (name, description, ext,
+  version). Folder arguments must be inside the server's roots when any are
+  given, and so must try samples.
+  - `try_pipeline` writes the page to the pipeline's `tries/` folder. It
+    returns the artefacts, the run's errors (the new public
+    `Pipeline.run_errors`, which covers task and file failures) and the
+    usage and cost.
+  - `estimate_try` names the tasks that call a paid model (a model through
+    ollama is free) and those that need a GPU. It gives no money figure,
+    since there is no honest one before running.
+- **The guide**, `collectra/assistant/guide.md`, is served by
+  `collectra_guide`. The server's instructions are the short version.
+- **`collectra mcp [FOLDERS...]`** serves the builder from
+  `collectra/mcp_server/builder.py`.
+- **Also new:** resource cards (`cards.resource_card`, `resource_summaries`,
+  `Resource.example`), `PipelineDefinition.from_example`, `update_pipeline`
+  and `rename_pipeline`, and `registry.resource_package`.
+- **Tests.** `test_assistant_tools.py`, `test_builder_tools.py`,
+  `test_builder_server.py` (including building `read-a-label` from nothing
+  through MCP), `test_resource_cards.py` and `test_pipeline_run_errors.py`.
+  `tests/unit/builder_plugin.py` has a task that runs offline, for tries.
+
+### Spec
+
 `collectra/mcp_server/builder.py`, started with `collectra mcp [FOLDERS...]`
 (the folders where it may create and edit pipelines, as the results server
 limits its roots).
@@ -379,6 +420,67 @@ No tool takes a whole YAML document: every change goes through a checked edit.
 ---
 
 ## Phase 5: A chat tab in the GUI
+
+### Done (2026-12-07)
+
+- **The conversation**, `collectra/assistant/chat.py`. `Chat` runs a
+  pydantic-ai agent over the tools of any toolsets. Each turn runs on the
+  shared LLM event loop (`llms._submit`, split out of `_run`), and the tab
+  polls `poll(since)` for events: text pieces, tool calls and results,
+  "Apply?" requests, decisions, changes, usage, errors and stops.
+  - A tool for which `approve(tool)` is true is deferred
+    (`requires_approval`), and `decide(id, approved)` resumes the turn once
+    every waiting call is decided. A refusal reaches the model as "The
+    curator did not agree".
+  - Tool errors go to the model as `{"error": message}`, and an
+    `ImageResult` goes as an image.
+  - `stop()` cancels the turn. A model name that can't be used becomes an
+    error in the chat.
+  - Each conversation is one JSON file (messages and events), saved after
+    every turn. `open`, `new` and `latest` go with it.
+- **The backend**, `collectra/gui/chat_api.py`: `ChatAPI`, a part of
+  `GUIBackend`.
+  - Methods: `chat_send(text, node_id)`, `chat_poll`, `chat_decide`,
+    `chat_stop`, `chat_new`, `chat_conversations`, `chat_open` and
+    `chat_set_model`.
+  - Tools: `ResultsTools` for the window's pipeline and `BuilderTools`. Only
+    the builder's edit and run tools ask "Apply?". `edit_value` is made at
+    once, and the window reloads through the assistant link, as with MCP.
+  - Instructions: the guide, both servers' instructions, and notes on the
+    chat.
+  - Each message carries what the window shows: the pipeline, the open
+    page, and the selected artefact, with its value if it's a text or its
+    crop as an image.
+  - A builder edit to this window's own pipeline adds a "changed" event,
+    and the tab offers a Restart.
+  - The model is the one chosen in the tab (kept in `.chats/model.txt`), or
+    else the pipeline's `llm` value, or else `anthropic:claude-opus-5-5`.
+    Conversations are saved in `.chats/` in the pipeline's folder, or in the
+    user's state folder when the pipeline has no folder. The last one opens
+    again.
+  - The chat modules are imported only when the chat is first used, so the
+    window starts as fast as before.
+- **The tab**, `collectra/gui/chatView.js`.
+  - Pure helpers: `chatItems`, `toolLabel` (each tool in plain words),
+    `costText` and `pollDelay`. `createChatSession` holds the conversation
+    without the page; `createChatView` draws it.
+  - A `chat` tab kind, with a toolbar button. Saved layouts keep it
+    (`arrangement.js`, `arrangement.py`).
+  - The page polls while an answer comes in, and stops while it waits for
+    "Apply?". Each tool call shows as a short row (… ✓ !); an approval shows
+    the edit's reason with Apply and Don't buttons. The cost (or the tokens,
+    when there is no price) is in the header, and there's a Restart banner
+    after a pipeline edit.
+- **Tests.** `tests/unit/test_chat.py` (with a scripted `FunctionModel`),
+  `tests/gui/test_chat_api.py`, `tests-js/chatView.test.js`, and a chat tab
+  in the arrangement tests.
+- **Not done yet:**
+  - The general Collectra window with no pipeline open.
+  - Offering fewer tools to smaller models (to be measured first).
+  - Tool rows that open to show their details.
+  - Redrawing the DAG in place after a pipeline edit (it restarts instead).
+
+### Spec
 
 A `chat` tab, opened in any panel as the DAG and tables are, in a pipeline's
 GUI and in a general Collectra window with no pipeline open (for starting

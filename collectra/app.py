@@ -1,8 +1,9 @@
-"""Commands of Collectra itself, which need no pipeline: ``collectra tasks``
-and ``collectra examples``."""
+"""Commands of Collectra itself, which need no pipeline: ``collectra tasks``,
+``collectra examples`` and ``collectra mcp``."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any
 
 import cappa
@@ -193,6 +194,18 @@ class CollectraApp:
             raise cappa.Exit(Text(str(error), style="red"), code=1) from error
         _show_example(example)
 
+    @command
+    def mcp(self, *folders: Path) -> None:
+        """Serve the pipeline builder to Claude as an MCP server, over stdin
+        and stdout, so a curator can ask for a pipeline in plain words.
+
+        Given folders, pipelines can be created and edited only inside them.
+        Add it to Claude Code with: claude mcp add collectra -- collectra mcp FOLDER
+        """
+        from collectra.mcp_server import builder
+
+        builder.build_builder_server(roots=list(folders) or None).run("stdio")
+
 
 # The commands that run without a pipeline.
-COMMANDS = frozenset({"tasks", "examples"})
+COMMANDS = frozenset({"tasks", "examples", "mcp"})

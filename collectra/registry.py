@@ -45,6 +45,7 @@ __all__ = [
     "load_task",
     "resolve_task",
     "resource_entries",
+    "resource_package",
     "task_entries",
     "task_package",
 ]
@@ -130,17 +131,26 @@ def resolve_task(name: str) -> str:
     raise UnknownTask(f"No task called {name!r} is installed.")
 
 
+def _package(group: str, name: str, what: str) -> str:
+    entry = _entries(group).get(name)
+    if entry is None:
+        raise UnknownTask(f"No {what} called {name!r} is installed.")
+    if entry.dist is None:
+        return ""
+    return re.sub(r"[-_.]+", "-", entry.dist.name).lower()
+
+
 def task_package(name: str) -> str:
     """The name of the installed package that registers the task ``name``.
 
     Empty for an entry point that belongs to no installed package.
     """
-    entry = task_entries().get(name)
-    if entry is None:
-        raise UnknownTask(f"No task called {name!r} is installed.")
-    if entry.dist is None:
-        return ""
-    return re.sub(r"[-_.]+", "-", entry.dist.name).lower()
+    return _package(TASK_GROUP, name, "task")
+
+
+def resource_package(name: str) -> str:
+    """The name of the installed package that registers the resource ``name``."""
+    return _package(RESOURCE_GROUP, name, "resource")
 
 
 # --- recipes ------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 """The base class for pipeline resources."""
 
 import re
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -21,6 +22,9 @@ class Resource(PositionalFields, BaseModel):
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
+    # A minimal pipeline entry for the resource, in YAML, for its card.
+    example: ClassVar[str] = ""
 
     name: str
     description: str = Field(

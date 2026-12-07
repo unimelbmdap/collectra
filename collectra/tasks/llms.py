@@ -134,8 +134,8 @@ _loop: asyncio.AbstractEventLoop | None = None
 _loop_lock = threading.Lock()
 
 
-def _run(coroutine):
-    """Run ``coroutine`` on the shared event loop and wait for its result."""
+def _submit(coroutine):
+    """Start ``coroutine`` on the shared event loop; return its future."""
     global _loop
     with _loop_lock:
         if _loop is None:
@@ -143,7 +143,12 @@ def _run(coroutine):
             threading.Thread(
                 target=_loop.run_forever, name="collectra-llm", daemon=True
             ).start()
-    return asyncio.run_coroutine_threadsafe(coroutine, _loop).result()
+    return asyncio.run_coroutine_threadsafe(coroutine, _loop)
+
+
+def _run(coroutine):
+    """Run ``coroutine`` on the shared event loop and wait for its result."""
+    return _submit(coroutine).result()
 
 
 @dataclass

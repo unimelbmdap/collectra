@@ -476,3 +476,52 @@ def test_a_write_that_fails_leaves_the_file_as_it_was(monkeypatch, folder, defin
         definition.save()
     assert text(folder) == before
     assert [p.name for p in folder.iterdir() if p.name.startswith(".pipeline")] == []
+
+
+# --- the pipeline's own entry, and starting from a recipe ---------------------------
+
+
+def test_the_pipeline_s_own_entry_can_be_changed(folder, definition):
+    before = text(folder)
+    definition.update_pipeline(settings={"version": "1.1"}, reason="new prompt")
+    assert changed_lines(before, text(folder)) == [
+        "-  version: 1.0",
+        "+  version: '1.1'",
+    ]
+    assert definition.edits()[-1].edit == "update_pipeline"
+
+
+def test_the_pipeline_can_be_renamed(folder, definition):
+    definition.rename_pipeline("Herbaria", reason="clearer")
+    assert definition.name == "Herbaria"
+    assert text(folder).count("Herbarium:") == 0
+
+
+def test_a_pipeline_can_start_from_a_recipe(tmp_path):
+    from collectra import registry
+
+    recipe = registry.example("match-to-a-list")
+    definition = PipelineDefinition.from_example(
+        tmp_path / "mine", recipe, "Genera", "Read the genus.", "gen"
+    )
+    assert definition.name == "Genera"
+    assert definition.entry("Genera") == {
+        "type": "collectra.Pipeline",
+        "ext": "gen",
+        "version": "1.0",
+        "description": "Read the genus.",
+    }
+    assert (tmp_path / "mine" / "genera.txt").is_file()  # the files it uses
+    assert not (tmp_path / "mine" / "recipe.yaml").exists()
+    assert "# Match to a list" in definition.text  # its comments
+    assert definition.tasks() == ["genus_reader"]
+    assert definition.edits() == []  # a new pipeline has no history
+
+
+def test_starting_from_a_recipe_will_not_overwrite_a_pipeline(folder):
+    from collectra import registry
+
+    with pytest.raises(DefinitionError, match="already has a pipeline"):
+        PipelineDefinition.from_example(
+            folder, registry.example("read-a-label"), "X", "Y.", "x"
+        )
