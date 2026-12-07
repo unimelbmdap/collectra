@@ -6,7 +6,7 @@ import copy
 import json
 import tempfile
 from typing import Annotated, Any
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
@@ -93,7 +93,8 @@ class ImageClassifierHuggingFace(TorchClassifierTask):
 
     Each output names one class. Each image is put in the output of the class
     it is given, as a Link to the image, so later tasks can take one class
-    only: for example, a different reader for handwritten and printed labels. The model is
+    only: for example, a different reader for handwritten and printed labels.
+    The model is
     fine-tuned from a pretrained Transformers image classifier (a ViT by
     default).
     """
@@ -108,6 +109,12 @@ label_type_classifier:
   - printed
   - typewritten
 """
+
+    model: Any = Field(
+        default="google/vit-base-patch16-224-in21k",
+        description="The trained model folder, or the name of an image "
+        "classifier on Hugging Face to start training from.",
+    )
 
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 

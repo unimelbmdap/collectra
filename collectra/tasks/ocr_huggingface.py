@@ -14,7 +14,7 @@ import random
 import shutil
 import time
 from typing import Annotated
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from collectra.commons import PositionalFields
 from datetime import datetime
@@ -116,19 +116,33 @@ label_ocr:
   output: label_text
 """
 
-    def __init__(
-        self,
-        name: str,
-        model: str | Path = DEFAULT_MODEL,
-        prompt: str = DEFAULT_PROMPT,
-        max_new_tokens: int = 256,
-        device: str = "",
-        dtype: str = "auto",
-        **kwargs,
-    ):
+    model: str | Path = Field(
+        default=DEFAULT_MODEL,
+        description="The model: a folder of one fine-tuned on the collection, "
+        "or the name of an image-to-text model on Hugging Face.",
+    )
+    prompt: str = Field(
+        default=DEFAULT_PROMPT,
+        description="The instruction given to the model with each image.",
+    )
+    max_new_tokens: int = Field(
+        default=256,
+        ge=1,
+        description="The longest text the model may write for one image, in tokens.",
+    )
+    device: str = Field(
+        default="",
+        description="Where to run the model, such as cuda, mps or cpu. Empty "
+        "picks the fastest there is.",
+    )
+    dtype: str = Field(
+        default="auto",
+        description="The number type the model runs in, such as bfloat16 or "
+        "float32. auto uses the model's own.",
+    )
+
+    def __init__(self, name: str, **kwargs):
         super().__init__(name, **kwargs)
-        self.model, self.prompt = model, prompt
-        self.max_new_tokens, self.device, self.dtype = max_new_tokens, device, dtype
         self._model = None
         self._processor = None
 

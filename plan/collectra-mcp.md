@@ -1,6 +1,6 @@
 # Plan: a Collectra MCP for building pipelines
 
-Status: agreed 2026-12-07. Phase 1a–1d done 2026-12-07; 1e next.
+Status: agreed 2026-12-07. Phase 1a–1e done 2026-12-07; 1f (docs) or phase 2 next.
 
 ## Goal
 
@@ -120,6 +120,16 @@ prints one task's card. This is useful on its own, and it lets us check the
 cards by eye before the MCP exists.
 
 ### 1e. Moving settings to `Field(description=...)`
+
+Done 2026-12-07. Every task's settings are pydantic fields with
+descriptions, and so are EntityLookup's; no task card has an `Attributes:`
+section. `tests/unit/test_task_cards.py` checks, for every task, that each
+setting is described and that its example uses only declared settings.
+Cards list a task's own settings first and mark required ones.
+Runtime state (`original_model_path`) is `exclude=True`, so it is not
+listed. `LLMCanonicaliser.threshold` was never used and is no longer
+declared; old pipelines that set it still load.
+
 
 Found while doing 1a–1d: most tasks do not declare their settings as pydantic
 fields at all. LLM, LLMCanonicaliser, the OCR tasks, the classifiers, the

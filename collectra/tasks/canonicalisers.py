@@ -9,8 +9,10 @@ __all__ = ["LLMCanonicaliser"]
 
 import re
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
+from pydantic import Field, field_validator
 
 from collectra.tasks.bm25_index import BM25Index
 from collectra.tasks.llms import LLM as CollectraLLM
@@ -26,10 +28,6 @@ class LLMCanonicaliser(CollectraLLM):
     With an entity file, the ``count`` entities that best match the text (by
     BM25 over words and their character trigrams, so misspellings still match)
     are offered to the LLM. A list of entities is offered whole.
-
-    Attributes:
-        entities (list[str]|Path): The entities, or a file with one per line.
-        count (int): How many entities from a file to offer.
 
     For new pipelines, an ``LLM`` task with an ``EntityLookup`` in its
     ``tools`` (and ``answer_from`` to answer with a record's id) does the same
@@ -47,18 +45,32 @@ genus_canonicaliser:
   count: 5
 """
 
+    entities: list[str] | Path = Field(
+        default_factory=list,
+        description="The known values to choose from: a list, names separated "
+        "by commas, or a text file with one per line.",
+    )
+    count: int = Field(
+        default=5,
+        description="How many of a file's values, those closest to the text, "
+        "to offer the model.",
+    )
+
     def __init__(self, name: str, model: str, **kwargs):
         super().__init__(name, model, **kwargs)
-        self.threshold = kwargs.get("threshold", 0.8)
-        self.count = kwargs.get("count", 5)
-        self.entities = kwargs.get("entities", [])
-        entities_path = Path(self.entities)
-        if not entities_path.exists() and entities_path.suffix == "":
-            if isinstance(self.entities, str) or not isinstance(self.entities, list):
-                self.entities = [entity for entity in str(self.entities).split(",")]
-        else:
-            self.entities = entities_path
         self._index: BM25Index | None = None
+
+    @field_validator("entities", mode="before")
+    @classmethod
+    def _a_list_or_a_file(cls, value: Any) -> Any:
+        """A list stays a list. Text is a file if it is one, or looks like one
+        (it has a suffix), and otherwise names separated by commas."""
+        if isinstance(value, (list, tuple)):
+            return [str(entity) for entity in value]
+        path = Path(value)
+        if path.exists() or path.suffix:
+            return path
+        return str(value).split(",")
 
     def _entity_index(self) -> BM25Index:
         """The entity file's index, built the first time it is needed."""

@@ -12,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
+from pydantic import Field, field_validator
+
 from cappa import Arg
 import numpy as np
 from PIL import Image as PILImage
@@ -89,23 +91,38 @@ specimen_outliner:
   output: specimen
 """
 
-    def __init__(
-        self,
-        name: str,
-        model: str | Path = "small",
-        threshold: float = 0.5,
-        device: str | None = None,
-        resolution: int | None = None,
-        **kwargs,
-    ):
+    model: str | Path = Field(
+        default="small",
+        description="The trained model file, or an RF-DETR segmentation size to "
+        "start training from (such as small).",
+    )
+    threshold: float = Field(
+        default=0.5,
+        ge=0,
+        le=1,
+        description="How sure the model must be, from 0 to 1, for an object "
+        "to be kept.",
+    )
+    device: str | None = Field(
+        default=None,
+        description="Where to run the model, such as cuda, mps or cpu. Empty "
+        "picks the fastest there is.",
+    )
+    resolution: int | None = Field(
+        default=None,
+        ge=1,
+        description="The image size, in pixels, the model works at. Empty uses "
+        "the size it was trained at.",
+    )
+
+    def __init__(self, name: str, **kwargs):
         super().__init__(name, **kwargs)
-        if not 0 <= threshold <= 1:
-            raise ValueError("threshold must be between 0 and 1")
-        if resolution is not None and resolution < 1:
-            raise ValueError("resolution must be positive")
-        self.model, self.threshold, self.device = model or "small", threshold, device
-        self.resolution = resolution
         self._predictor = None
+
+    @field_validator("model", mode="before")
+    @classmethod
+    def _empty_model_is_the_default(cls, value):
+        return value or "small"
 
     def attributes_to_ignore(self):
         return super().attributes_to_ignore() | {"_predictor"}

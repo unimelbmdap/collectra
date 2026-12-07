@@ -7,6 +7,8 @@ import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import Field
+
 from ...logger import get_logger
 from ..base import Task
 
@@ -35,8 +37,13 @@ def get_yolo_class():
 class YOLOTask(Task):
     """Base class for tasks backed by an Ultralytics YOLO model."""
 
-    model: Any = ""  # a path or a loaded Ultralytics YOLO model
-    original_model_path: str | Path = ""
+    model: Any = Field(
+        default="",
+        description="The trained model file, or the name of an Ultralytics "
+        "model (such as yolo11n.pt) to start training from.",
+    )
+    # Where the model was loaded from, kept by the task as it runs.
+    original_model_path: str | Path = Field(default="", exclude=True, repr=False)
 
     def __init__(self, name: str, model: str | Path | YOLO = "", **kwargs) -> None:
         super().__init__(name, model=model, **kwargs)

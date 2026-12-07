@@ -44,12 +44,17 @@ def _settings_table(card: TaskCard) -> Table:
     table.add_column("Type")
     table.add_column("Default")
     table.add_column("What it is")
+    required = set(card.settings.get("required", []))
     for name, schema in card.settings.get("properties", {}).items():
         default = schema.get("default")
+        if name in required:
+            shown = Text("required", style="bold yellow")
+        else:
+            shown = Text("" if default is None else repr(default))
         table.add_row(
             Text(name),
             Text(_setting_type(schema)),
-            Text("" if default is None else repr(default)),
+            shown,
             Text(schema.get("description", "")),
         )
     return table

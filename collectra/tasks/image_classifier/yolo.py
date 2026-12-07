@@ -86,7 +86,8 @@ class ImageClassifierYOLO(YOLOTask):
 
     Each output names one class. Each image is put in the output of the class
     it is given, as a Link to the image, so later tasks can take one class
-    only: for example, a different reader for handwritten and printed labels. The model is
+    only: for example, a different reader for handwritten and printed labels.
+    The model is
     trained from a pretrained Ultralytics YOLO classifier.
     """
 

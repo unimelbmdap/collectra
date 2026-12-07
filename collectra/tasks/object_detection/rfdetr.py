@@ -162,9 +162,15 @@ label_detector:
   - label
 """
 
-    model: Any = None  # a path or a loaded RF-DETR model
-    original_model_path: str | Path | None = None
-    batch_size: int = Field(default=1, ge=1)
+    model: Any = Field(
+        default=None,
+        description="The trained model file. Empty uses RF-DETR's pretrained "
+        "base model, a starting point for training.",
+    )
+    # Where the model was loaded from, kept by the task as it runs.
+    original_model_path: str | Path | None = Field(
+        default=None, exclude=True, repr=False
+    )
 
     def __init__(
         self,

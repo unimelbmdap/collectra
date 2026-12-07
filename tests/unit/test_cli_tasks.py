@@ -120,3 +120,14 @@ def test_a_task_with_no_settings_example_or_needs_still_shows(capsys, monkeypatc
     out = run(capsys, "tasks", "tests.Undocumented")
     assert "tests.Undocumented" in out
     assert "Example" not in out
+
+
+def test_a_setting_s_type_is_shown_in_plain_words(capsys):
+    out = run(capsys, "tasks", "LLMCanonicaliser")
+    assert "list of string or path" in out
+
+
+def test_a_setting_that_must_be_given_says_so(capsys):
+    out = run(capsys, "tasks", "LLM")
+    model_row = next(line for line in out.splitlines() if "│ model " in line)
+    assert "required" in model_row

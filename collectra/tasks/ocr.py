@@ -1,6 +1,7 @@
 __all__ = ["OCRSuraya", "LineDetectorSurya"]
 
 from dotenv import load_dotenv
+from pydantic import Field, field_validator
 
 from collectra.tasks.base import Task
 from collectra.tasks.metadata import Requirement, TaskCategory
@@ -84,9 +85,7 @@ class LineDetectorSurya(Task):
     """Find each line of text in an image with Surya's text detector.
 
     Each line becomes an ImageCrop of the output, so each can be read on its
-    own, top to bottom. ``merge_horizontal`` joins boxes that overlap in
-    height into one full-width line. An image no taller than ``min_height``
-    pixels is kept whole, as one line.
+    own, top to bottom.
     """
 
     category = TaskCategory.FIND_REGIONS
@@ -102,21 +101,25 @@ line_finder:
   merge_horizontal: true
 """
 
-    def __init__(
-        self,
-        name: str,
-        merge_horizontal: bool = False,
-        min_height: int = 0,
-        **kwargs,
-    ) -> None:
+    merge_horizontal: bool = Field(
+        default=False,
+        description="Join boxes that overlap in height into one full-width line.",
+    )
+    min_height: int = Field(
+        default=0,
+        description="An image no taller than this many pixels is kept whole, "
+        "as one line. 0 never does this.",
+    )
+
+    def __init__(self, name: str, **kwargs) -> None:
         """Initialize the task without loading Surya model weights."""
-        super().__init__(
-            name,
-            merge_horizontal=merge_horizontal,
-            min_height=min_height or 0,
-            **kwargs,
-        )
+        super().__init__(name, **kwargs)
         self.detection_predictor = None
+
+    @field_validator("min_height", mode="before")
+    @classmethod
+    def _no_min_height_is_zero(cls, value):
+        return value or 0
 
     def _init_predictor(self) -> None:
         """Load the Surya detection predictor on first use."""

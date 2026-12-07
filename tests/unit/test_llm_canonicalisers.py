@@ -94,3 +94,20 @@ def test_a_draft_that_matches_nothing_offers_no_entities(genera):
 def test_the_old_embedding_model_setting_is_accepted_and_ignored(genera):
     task = canonicaliser(genera, Scripted([]), embedding_model="text-embedding-3-large")
     assert "Monograptus" in task.retrieve_entities("Monograptus")
+
+
+def test_entities_can_be_a_list():
+    task = LLMCanonicaliser("genus_canonical", "m", entities=["Acacia", "Banksia"])
+    assert task.entities == ["Acacia", "Banksia"]
+
+
+def test_entities_can_be_a_file(tmp_path):
+    names = tmp_path / "genera.txt"
+    names.write_text("Acacia\n")
+    task = LLMCanonicaliser("genus_canonical", "m", entities=str(names))
+    assert task.entities == names
+
+
+def test_a_file_name_that_is_not_there_yet_is_still_a_file():
+    task = LLMCanonicaliser("genus_canonical", "m", entities="genera.txt")
+    assert str(task.entities) == "genera.txt" and not isinstance(task.entities, list)

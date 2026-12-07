@@ -60,31 +60,57 @@ WeightDecay = Annotated[
 class ObjectDetector(Task):
     """Settings and behaviour shared by all object detectors.
 
-    Attributes:
-        resolution: Image size in pixels. Training uses it (1280 unless set).
-            Running uses it only when it was set explicitly, so a model keeps
-            the size it was trained with unless you ask for another.
-        threshold: Minimum confidence for a detection, from 0 to 1.
-        epochs: Number of training epochs.
-        batch: Training batch size.
-        learning_rate: Training learning rate.
-        weight_decay: Training weight decay.
-        orient: Output classes whose crops are oriented with an ImageOrienter.
-        orienter_model: The orientation checkpoint for ``orient``; without it
-            the published default model is used.
-
     A backend overrides a default where its own library needs another value.
     Names that used to be accepted (``imgsz``) are still read, with a warning.
     """
 
-    resolution: int = Field(default=1280, gt=0)
-    threshold: float = Field(default=0.25, ge=0, le=1)
-    epochs: int = Field(default=100, ge=1)
-    batch: int = Field(default=4, ge=1)
-    learning_rate: float = Field(default=1e-4, gt=0)
-    weight_decay: float = Field(default=1e-4, ge=0)
-    orient: list[str] = Field(default_factory=list)
-    orienter_model: str | None = None
+    resolution: int = Field(
+        default=1280,
+        gt=0,
+        description="The image size, in pixels, the model works at. Training "
+        "uses it. Running uses it only when it is set, so a model keeps the "
+        "size it was trained at unless asked for another.",
+    )
+    threshold: float = Field(
+        default=0.25,
+        ge=0,
+        le=1,
+        description="How sure the model must be, from 0 to 1, for a region "
+        "to be kept.",
+    )
+    epochs: int = Field(
+        default=100,
+        ge=1,
+        description="How many times training goes through all the training " "images.",
+    )
+    batch: int = Field(
+        default=4,
+        ge=1,
+        description="How many images training learns from at once. Lower it "
+        "if training runs out of memory.",
+    )
+    learning_rate: float = Field(
+        default=1e-4,
+        gt=0,
+        description="How big a step training takes each time it learns; the "
+        "default suits most collections.",
+    )
+    weight_decay: float = Field(
+        default=1e-4,
+        ge=0,
+        description="How strongly training is kept from fitting the training "
+        "images too closely.",
+    )
+    orient: list[str] = Field(
+        default_factory=list,
+        description="The outputs whose crops are turned upright, so text on "
+        "them reads the right way up.",
+    )
+    orienter_model: str | None = Field(
+        default=None,
+        description="The orientation model used for orient. Empty uses the "
+        "published one.",
+    )
 
     # Crops oriented in one pass of the orientation model.
     ORIENT_BATCH: ClassVar[int] = 16

@@ -106,13 +106,26 @@ def _run_types(task_class: type) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(inputs)), list(dict.fromkeys(outputs))
 
 
+def _declared_at(task_class: type, name: str) -> int:
+    """How far up the class's ancestry the setting ``name`` was first declared:
+    0 for the class itself."""
+    return max(
+        index
+        for index, cls in enumerate(task_class.__mro__)
+        if name in getattr(cls, "__pydantic_fields__", {})
+    )
+
+
 def _settings_schema(task_class: type) -> dict[str, Any]:
     """The JSON Schema of the settings a pipeline file can give the task."""
-    fields = {
-        name: (field.annotation, field)
+    settings = [
+        (name, field)
         for name, field in task_class.model_fields.items()
         if name not in NOT_SETTINGS and not field.exclude
-    }
+    ]
+    # The task's own settings first, then its parents', those every task has last.
+    settings.sort(key=lambda setting: _declared_at(task_class, setting[0]))
+    fields = {name: (field.annotation, field) for name, field in settings}
     settings = create_model(
         f"{task_class.__name__}Settings",
         __config__=ConfigDict(arbitrary_types_allowed=True),

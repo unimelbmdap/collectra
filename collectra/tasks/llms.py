@@ -33,7 +33,7 @@ from typing import Annotated, Any
 import yaml
 from cappa import Arg
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, create_model, field_validator
+from pydantic import BaseModel, Field, create_model, field_validator, model_validator
 
 from collectra.cli import command
 from collectra.tasks.base import Many
@@ -188,44 +188,13 @@ class LLM(TextOutputTask):
     after it. A language model can also tidy or match values, given lookups
     as ``tools``, and pick a catalogue record with ``answer_from``.
 
-    Attributes:
-        name (str): Name identifier for the LLM task.
-        model (str): The model, as ``provider:model`` or a bare hosted name.
-        template (str | Path): Prompt template string or path to template file.
-            ``prompt`` is accepted as an alias, matching other tasks' option name.
-        preamble (str): Text put before the template.
-        system (str): The system prompt.
-        temperature (float | None): Sampling temperature for generation. Leave
-            unset (None) to use the model's own default.
-        max_tokens (int): Maximum number of tokens to generate.
-        cache (bool): Use prompt caching (default True). The fixed text before
-            the first image is cached too, so it is reused across pages.
-        batch_size (int): Number of prompts sent to the model concurrently when
-            the pipeline prefetches many files at once. 1 disables batching.
-        batch (bool): Send the prompts through the provider's batch API, at
-            about half the price; results can take up to a day. Files are
-            gathered ``BATCH_API_FILES`` at a time (or ``batch_size``, if
-            larger) and sent as one batch. ``--batch`` turns this on for a run.
-        output: One node name, or several. With several, the model answers in
-            structured form: one string field per node, named after the node,
-            and every node gets a Text (empty when the model found nothing).
-            The prompt template is where each field is described.
-        tools: Names of pipeline resources (such as ``EntityLookup``) the model
-            may call before answering. A task with tools needs a model that
-            supports tool calling. With several outputs the answer is given by
-            calling one more tool, whose fields are the outputs.
-        max_tool_calls (int): The most lookups the model may make per prompt.
-        answer_from: The name of a lookup table with an ``id_column``. The
-            answer must then be one of its ids (``"IRN 18903"`` is read as
-            ``18903``); an answer that is not, such as ``none`` or a name, is
-            saved as an empty text, and one that is neither empty nor "none" is
-            logged. The lookup is one of the tools, and the preamble gets a
-            line asking for only the id, or "" when nothing clearly matches.
-            Only for a task with one output.
-        delimiter (str): What goes between the artefacts of a many input
-            (``input: genus+``), all given in the one placeholder ``{genus}``:
-            texts are joined with it, and it is put between images. Default
-            ``"\\n---\\n"``.
+    With several outputs the model answers in structured form, one string
+    field per output, and every output gets a Text (empty when the model found
+    nothing); the template is where each field is described. With ``tools``
+    and several outputs, the answer is given by calling one more tool, whose
+    fields are the outputs. With ``answer_from``, an answer that is not one of
+    the lookup's ids (such as ``none`` or a name) is saved as an empty text,
+    and the preamble gets a line asking for only the id.
     """
 
     accepts_many = True
@@ -255,46 +224,124 @@ label_reader:
     {label}
 """
 
+    model: str = Field(
+        description="The language model, as provider:model (such as "
+        "anthropic:claude-sonnet-5-5), or a hosted model's name alone (such as "
+        "claude-sonnet-5-5). A local model run with Ollama is ollama:<name>."
+    )
+    template: str = Field(
+        default="",
+        description="The prompt: what to read and how to give each field. Each "
+        "{input} in it is replaced by that input, a text or an image. prompt is "
+        "accepted as another name for it.",
+    )
+    preamble: str = Field(
+        default="",
+        description="Text put before the template, such as rules shared by "
+        "several tasks.",
+    )
+    system: str = Field(
+        default=DEFAULT_SYSTEM,
+        description="The system prompt: who the model is to be, such as an "
+        "expert in the collection. Empty uses a plain default.",
+    )
+    temperature: float | None = Field(
+        default=None,
+        description="How much the answers vary, from 0 (the same each time) "
+        "up. Empty uses the model's own default; some models reject it.",
+    )
+    max_tokens: int | None = Field(
+        default=None,
+        description="The longest answer the model may give, in tokens. Empty "
+        "uses the model's own limit.",
+    )
+    cache: bool = Field(
+        default=True,
+        description="Use the provider's prompt caching: the fixed text before "
+        "the first image is then charged in full only once, not for each page.",
+    )
+    batch: bool = Field(
+        default=False,
+        description="Send the prompts through the provider's batch API, at "
+        "about half the price; results can take up to a day. Files are gathered "
+        "BATCH_API_FILES at a time (or batch_size, if larger) and sent as one "
+        "batch. --batch turns this on for one run.",
+    )
+    tools: list[str] = Field(
+        default_factory=list,
+        description="Names of the pipeline's lookups (such as an EntityLookup) "
+        "the model may search before answering. Needs a model that can call "
+        "tools.",
+    )
+    max_tool_calls: int = Field(
+        default=5,
+        description="The most lookups the model may make for one prompt.",
+    )
+    answer_from: str | None = Field(
+        default=None,
+        description="The name of a lookup with an id_column. The answer is then "
+        'one of its ids (such as a catalogue IRN; "IRN 18903" is read as '
+        "18903), or empty when nothing clearly matches. The lookup is added to "
+        "tools. Only for a task with one output.",
+    )
+    delimiter: str = Field(
+        default=DEFAULT_DELIMITER,
+        description="What goes between the artefacts of an input written "
+        "name+, which all go in its one placeholder: texts are joined with it, "
+        "and it is put between images.",
+    )
+
     def __init__(self, name: str, model: str, **kwargs):
-        super().__init__(name, **kwargs)
-        if kwargs.get("template") and kwargs.get("prompt"):
-            raise ValueError(
-                f"LLM task {name!r} sets both template and prompt; use only one"
-            )
-        self.template: str = kwargs.get("template") or kwargs.get("prompt", "")
-        self.preamble: str = kwargs.get("preamble", "")
-        # None leaves the model at its own default: some models reject the setting.
-        self.temperature = kwargs.get("temperature")
-        self.max_tokens = kwargs.get("max_tokens", None)
-        self.cache = bool(kwargs.get("cache", True))
-        self.delimiter: str = kwargs.get("delimiter", DEFAULT_DELIMITER)
-        self.model = model
-        self.batch_size = int(self.batch_size)  # the Task base requires >= 1
-        self.batch = bool(kwargs.get("batch", False))
+        super().__init__(name, model=model, **kwargs)
         self._prefetched: dict[str, list] = {}
-        if len(self.output_names) != len(set(self.output_names)):
-            raise ValueError(f"LLM task {name!r} lists the same output more than once")
-        tools = kwargs.get("tools")
-        self.tools = (
-            [tools] if isinstance(tools, str) else [str(t) for t in tools or []]
-        )
-        self.max_tool_calls = int(kwargs.get("max_tool_calls", 5))
-        if self.max_tool_calls < 1:
-            raise ValueError(f"LLM task {name!r} needs max_tool_calls >= 1")
-        self.answer_from: str | None = kwargs.get("answer_from")
         if self.answer_from is not None:
-            if self.is_structured:
-                raise ValueError(
-                    f"LLM task {name!r}: answer_from is for a task with one output"
-                )
             if self.answer_from not in self.tools:
                 self.tools.append(self.answer_from)
             rule = ANSWER_FROM_INSTRUCTION.format(lookup=self.answer_from)
             self.preamble = f"{self.preamble}\n\n{rule}" if self.preamble else rule
-
-        self.system: str = kwargs.get("system", "") or DEFAULT_SYSTEM
         # The system prompt, then (once a prompt is built) the user's content.
         self.messages: list = [self.system]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _prompt_is_another_name_for_template(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or "prompt" not in data:
+            return data
+        data = dict(data)
+        prompt = data.pop("prompt")
+        if data.get("template") and prompt:
+            raise ValueError(
+                f"LLM task {data.get('name')!r} sets both template and prompt; "
+                "use only one"
+            )
+        data["template"] = data.get("template") or prompt or ""
+        return data
+
+    @field_validator("system", mode="before")
+    @classmethod
+    def _empty_system_is_the_default(cls, value: Any) -> Any:
+        return value or DEFAULT_SYSTEM
+
+    @field_validator("tools", mode="before")
+    @classmethod
+    def _one_tool_or_several(cls, value: Any) -> Any:
+        if value is None:
+            return []
+        return [value] if isinstance(value, str) else [str(tool) for tool in value]
+
+    @model_validator(mode="after")
+    def _settings_fit_together(self) -> "LLM":
+        if len(self.output_names) != len(set(self.output_names)):
+            raise ValueError(
+                f"LLM task {self.name!r} lists the same output more than once"
+            )
+        if self.max_tool_calls < 1:
+            raise ValueError(f"LLM task {self.name!r} needs max_tool_calls >= 1")
+        if self.answer_from is not None and self.is_structured:
+            raise ValueError(
+                f"LLM task {self.name!r}: answer_from is for a task with one output"
+            )
+        return self
 
     @cached_property
     def llm(self):

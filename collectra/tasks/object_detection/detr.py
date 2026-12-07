@@ -59,9 +59,22 @@ label_detector:
   - barcode
 """
 
-    model: Any = None  # a path or a loaded torch module
-    original_model_path: str | Path | None = None
-    batch: int = Field(default=2, ge=1)  # DETR is memory hungry
+    model: Any = Field(
+        default=None,
+        description="The trained model file, or a DETR model's name on Hugging "
+        "Face. Empty uses facebook/detr-resnet-50, a starting point for "
+        "training.",
+    )
+    # Where the model was loaded from, kept by the task as it runs.
+    original_model_path: str | Path | None = Field(
+        default=None, exclude=True, repr=False
+    )
+    batch: int = Field(
+        default=2,
+        ge=1,
+        description="How many images training learns from at once. DETR needs "
+        "a lot of memory, so the default is small.",
+    )
 
     def __init__(
         self,

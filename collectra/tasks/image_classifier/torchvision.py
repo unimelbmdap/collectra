@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from cappa import Arg
 
@@ -181,7 +181,8 @@ class ImageClassifierTorchvision(TorchClassifierTask):
 
     Each output names one class. Each image is put in the output of the class
     it is given, as a Link to the image, so later tasks can take one class
-    only: for example, a different reader for handwritten and printed labels. The model is
+    only: for example, a different reader for handwritten and printed labels.
+    The model is
     trained from a pretrained torchvision network (resnet18 by default).
     """
 
@@ -195,6 +196,12 @@ label_type_classifier:
   - printed
   - typewritten
 """
+
+    model: Any = Field(
+        default="resnet18",
+        description="The trained model file, or the name of a torchvision "
+        "network to start training from.",
+    )
 
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import PrivateAttr
+from pydantic import Field, PrivateAttr
 
 from collectra.types.images import Image, ImageCrop, Orientation
 
@@ -50,7 +50,11 @@ label_orienter:
 """
 
     # A checkpoint path, a loaded torchvision EfficientNet, or None for the default.
-    model: Any = None
+    model: Any = Field(
+        default=None,
+        description="An orientation model file. Empty uses the published one, "
+        "downloaded when first needed.",
+    )
     _prefetched: dict = PrivateAttr(default_factory=dict)
 
     def __init__(self, name, model: str | Path | EfficientNet | None = None, **kwargs):

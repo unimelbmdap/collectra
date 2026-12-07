@@ -128,3 +128,99 @@ def test_a_setting_with_no_json_form_is_left_open():
 
     engine = task_card(WithEngine).settings["properties"]["engine"]
     assert {"type": "null"} in engine["anyOf"]
+
+
+# --- settings declared as described fields (phase 1e) ------------------------------
+
+# Every task declares its settings as fields with descriptions.
+DECLARED = TASKS
+DETECTOR_SETTINGS = {"model", "threshold", "resolution", "epochs", "orient"}
+WIRING = {"type", "input", "output"}
+
+# Settings each task must list on its card, beyond the ones every task has.
+OWN_SETTINGS = {
+    "collectra.LLM": {
+        "model",
+        "template",
+        "preamble",
+        "system",
+        "temperature",
+        "max_tokens",
+        "cache",
+        "batch",
+        "tools",
+        "max_tool_calls",
+        "answer_from",
+        "delimiter",
+    },
+    "collectra.LLMCanonicaliser": {"model", "template", "entities", "count"},
+    "collectra.ObjectDetectorDETR": DETECTOR_SETTINGS,
+    "collectra.ObjectDetectorRFDETR": DETECTOR_SETTINGS,
+    "collectra.ObjectDetectorSam3": DETECTOR_SETTINGS | {"prompt", "prompts"},
+    "collectra.ObjectDetectorYOLO": DETECTOR_SETTINGS | {"iou", "singletons"},
+    "collectra.ImageClassifierHuggingFace": {"model"},
+    "collectra.ImageClassifierTorchvision": {"model", "fusion"},
+    "collectra.ImageClassifierYOLO": {"model"},
+    "collectra.ImageSegmenterRFDETR": {"model", "threshold", "device", "resolution"},
+    "collectra.ImageSegmenterSam3": {"model", "prompt", "prompts", "threshold"},
+    "collectra.ImageSegmenterYOLO": {"model", "threshold", "device", "resolution"},
+    "collectra.ImageOrienter": {"model"},
+    "collectra.ConcatenateText": {"separator", "collective"},
+    "collectra.LineDetectorRLSA": {"deskew", "max_skew_degrees", "padding_fraction"},
+    "collectra.LineDetectorSurya": {"merge_horizontal", "min_height"},
+    "collectra.OCRHuggingFace": {"model", "prompt", "max_new_tokens", "device"},
+    "collectra.OCRSuraya": {"output_extension"},
+}
+
+
+@pytest.mark.parametrize("name", DECLARED)
+def test_runtime_state_is_not_listed_as_a_setting(name, cards):
+    assert "original_model_path" not in cards[name].settings["properties"]
+
+
+@pytest.mark.parametrize("name", DECLARED)
+def test_every_setting_is_described(name, cards):
+    properties = cards[name].settings["properties"]
+    undescribed = [
+        key for key, value in properties.items() if not value.get("description")
+    ]
+    assert not undescribed
+
+
+@pytest.mark.parametrize("name", DECLARED)
+def test_an_example_uses_only_declared_settings(name, cards):
+    [settings] = yaml.safe_load(cards[name].example).values()
+    assert set(settings) - WIRING <= set(cards[name].settings["properties"])
+
+
+@pytest.mark.parametrize("name", DECLARED)
+def test_settings_are_described_on_the_fields_not_the_docstring(name, cards):
+    assert "Attributes:" not in cards[name].details
+
+
+@pytest.mark.parametrize("name", sorted(OWN_SETTINGS))
+def test_a_card_lists_the_task_s_own_settings(name, cards):
+    assert OWN_SETTINGS[name] <= set(cards[name].settings["properties"])
+
+
+@pytest.mark.parametrize("name", sorted(registry.resource_entries()))
+def test_every_resource_setting_is_described(name):
+    fields = registry.load_resource(name).model_fields
+    assert not [
+        key for key, field in fields.items() if key != "name" and not field.description
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(registry.resource_entries()))
+def test_resource_settings_are_described_on_the_fields_not_the_docstring(name):
+    assert "For a table:" not in (registry.load_resource(name).__doc__ or "")
+
+
+def test_a_task_s_own_settings_come_before_those_every_task_has(cards):
+    names = list(cards["collectra.LLM"].settings["properties"])
+    assert names[0] == "model"
+    assert names.index("template") < names.index("collective")
+
+
+def test_a_card_says_which_settings_must_be_given(cards):
+    assert cards["collectra.LLM"].settings["required"] == ["model"]

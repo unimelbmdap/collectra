@@ -118,33 +118,60 @@ class EntityLookup(Resource):
     when the lookup is created: there are no index files to keep up to date.
 
     ``file`` holds one entity per line, or is a table (``.xlsx``, ``.xls`` or
-    ``.csv``) with one entity per row. ``limit`` is the default number of
-    candidates returned.
-
-    For a table:
-        id_column: The column of each row's id (such as an IRN), by its own name
-            or its normalised one. Hits then carry the id, and the tool shows
-            it before each candidate. Rows without an id, or with an id seen
-            before, are left out.
-        card: How a row reads, as a template over the normalised column names
-            (``"{genus} {species} {author_string}"``; see
-            ``normalise_column_name``). Empty cells are left out. By default,
-            every column but the id, separated by " | ".
-        filter: Keep only the rows matching this pandas query, written with
-            the table's own column names (``"Species.isna()"``).
-        sheet: The sheet of a workbook to read, by name or position (default
-            the first).
+    ``.csv``) with one entity per row. ``id_column``, ``card``, ``filter`` and
+    ``sheet`` are only for a table. In a table with an ``id_column``, rows
+    without an id, or with an id seen before, are left out.
     """
 
-    file: Path
-    limit: int = Field(default=10, ge=1)
-    ngram: int = Field(default=3, ge=2)
-    k1: float = 1.5
-    b: float = 0.75
-    id_column: str | None = None
-    card: str | None = None
-    filter: str | None = None
-    sheet: str | int | None = None
+    file: Path = Field(
+        description="The known values: a text file with one per line, or a "
+        "table (.xlsx, .xls or .csv) with one per row."
+    )
+    limit: int = Field(
+        default=10,
+        ge=1,
+        description="How many of the closest values a search gives.",
+    )
+    ngram: int = Field(
+        default=3,
+        ge=2,
+        description="The length of the letter groups matched, so a misspelt "
+        "word still finds its value. The default suits most lists.",
+    )
+    k1: float = Field(
+        default=1.5,
+        description="How much a word found several times in a value counts "
+        "(BM25's k1). The default suits most lists.",
+    )
+    b: float = Field(
+        default=0.75,
+        description="How much a long value is held back against a short one "
+        "(BM25's b). The default suits most lists.",
+    )
+    id_column: str | None = Field(
+        default=None,
+        description="For a table: the column of each row's id (such as an "
+        "IRN), by its own name or its normalised one. Each value found then "
+        "carries its id, shown before it.",
+    )
+    card: str | None = Field(
+        default=None,
+        description="For a table: how a row reads, as a template over the "
+        'normalised column names, such as "{genus} {species} '
+        '{author_string}". Empty cells are left out. Empty uses every column '
+        'but the id, separated by " | ".',
+    )
+    filter: str | None = Field(
+        default=None,
+        description="For a table: keep only the rows matching this pandas "
+        "query, written with the table's own column names, such as "
+        '"Species.isna()".',
+    )
+    sheet: str | int | None = Field(
+        default=None,
+        description="For a workbook: the sheet to read, by name or position. "
+        "Empty reads the first.",
+    )
 
     _entities: list[str] = PrivateAttr(default_factory=list)
     _ids: list[str] = PrivateAttr(default_factory=list)
