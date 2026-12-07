@@ -18,7 +18,14 @@ from collectra import registry
 from collectra.cli import split_docstring
 from collectra.tasks.metadata import Requirement, TaskCategory
 
-__all__ = ["TaskCard", "TaskSummary", "setting_type", "task_card", "task_summary"]
+__all__ = [
+    "TaskCard",
+    "TaskSummary",
+    "run_types",
+    "setting_type",
+    "task_card",
+    "task_summary",
+]
 
 # Fields of every task that are not settings a pipeline file gives it.
 NOT_SETTINGS = {"name", "pipeline", "context"}
@@ -77,19 +84,20 @@ def _type_name(task_class: type) -> str:
     return f"{task_class.__module__}.{task_class.__qualname__}"
 
 
-def _artefact_names(hint: Any) -> list[str]:
-    """The artefact class names in a type hint, without lists or None."""
+def _artefact_types(hint: Any) -> list[type]:
+    """The artefact classes in a type hint, without lists or None."""
     if get_origin(hint) is list:
-        return _artefact_names(get_args(hint)[0])
+        return _artefact_types(get_args(hint)[0])
     if get_origin(hint) is Union or type(hint).__name__ == "UnionType":
-        return [name for arg in get_args(hint) for name in _artefact_names(arg)]
+        return [cls for arg in get_args(hint) for cls in _artefact_types(arg)]
     if hint is type(None):
         return []
-    return [hint.__name__]
+    return [hint]
 
 
-def _run_types(task_class: type) -> tuple[list[str], list[str]]:
-    """The artefact types ``run`` takes (its positional arguments) and makes."""
+def run_types(task_class: type) -> tuple[list[type], list[type]]:
+    """The artefact classes a task's ``run`` takes (its positional arguments)
+    and makes, each once."""
     hints = get_type_hints(task_class.run)
     positional = (
         inspect.Parameter.VAR_POSITIONAL,
@@ -97,13 +105,19 @@ def _run_types(task_class: type) -> tuple[list[str], list[str]]:
         inspect.Parameter.POSITIONAL_OR_KEYWORD,
     )
     inputs = [
-        name
+        cls
         for parameter in inspect.signature(task_class.run).parameters.values()
         if parameter.kind in positional and parameter.name in hints
-        for name in _artefact_names(hints[parameter.name])
+        for cls in _artefact_types(hints[parameter.name])
     ]
-    outputs = _artefact_names(hints.get("return", type(None)))
+    outputs = _artefact_types(hints.get("return", type(None)))
     return list(dict.fromkeys(inputs)), list(dict.fromkeys(outputs))
+
+
+def _run_types(task_class: type) -> tuple[list[str], list[str]]:
+    """The names of the artefact types ``run`` takes and makes."""
+    inputs, outputs = run_types(task_class)
+    return [cls.__name__ for cls in inputs], [cls.__name__ for cls in outputs]
 
 
 def _declared_at(task_class: type, name: str) -> int:

@@ -1,6 +1,6 @@
 # Plan: a Collectra MCP for building pipelines
 
-Status: agreed 2026-12-07. Phase 1 (1a–1f) done 2026-12-07; phase 2 next.
+Status: agreed 2026-12-07. Phases 1 (1a–1f) and 2 done 2026-12-07; phase 3 next.
 
 ## Goal
 
@@ -19,6 +19,10 @@ explains it, edits it when asked, and tries it on a sample image.
 | How is the YAML edited? | With `ruamel.yaml` (round-trip mode), so comments, key order and block strings survive an edit. |
 | Can the builder run a pipeline? | Yes, on a single sample, only when the user agrees, because a run can cost API money or GPU time. The tool says what it will cost in plain words before running. |
 | Old type names after moving tasks to other packages (e.g. `collectra_yolo`) | Out of scope: handled in that refactor separately. |
+| A chat in the GUI, so there is no switching to Claude Desktop? | Yes (2026-12-07): a `chat` tab, opened in a panel like the DAG or a table (phase 5). Collectra runs the conversation itself, calling the tools in the GUI's own process. |
+| Who pays for the chat? | Pay per use, with the provider's API key, stored with the pipeline as other keys are. The tab shows what the conversation has cost. |
+| Claude only? | No: any provider the LLM task supports, through pydantic-ai (already a dependency), including local models with ollama. |
+| One chat for checking results and for building the pipeline? | One chat. The tools it has depend on what is open: the builder tools always, the results tools when a pipeline with pages is open. |
 
 ## How the pieces fit
 
@@ -172,6 +176,44 @@ The core dependencies are enough: task modules import without torch.
 
 ## Phase 2: Editing pipeline definitions
 
+### Done (2026-12-07)
+
+- `collectra/pipelines/definition.py`: `PipelineDefinition`, `EntryKind`,
+  `DefinitionError`, `Edit` and `load_type`.
+  - Nothing is re-dumped that is not edited. ruamel reads the file only to
+    find where each entry starts. The file is split into one block per entry:
+    the comments and blank lines above it (its lead) and its own lines. An
+    edit re-renders only its own entry and splices it back in.
+  - A plain ruamel round trip of Grapto's file changed 98 lines, so `save()`
+    without edits writes the text back as it was.
+  - A re-rendered entry keeps its own list style (dashes indented 0 or 2) and
+    its inline comments. It keeps `[a, b]` lists on one line, writes text of
+    several lines as a `|` block, and never wraps long lines.
+  - Each edit re-reads the file, so it builds on changes made by hand. An
+    edit that leaves the entry unbuildable is refused, with nothing written.
+    Each edit keeps before/after snapshots in `.pipeline_history/` and is
+    logged in `pipeline_edits.yaml`. It returns `validate()`.
+  - `undo()` refuses if the file was changed by hand since the last edit.
+  - Renaming a resource or shared value also renames it where settings use
+    it. Removing one that something still uses is refused, naming the user.
+  - `dot()` builds the graph from the file alone; `draw()` renders it to PNG.
+- `collectra/pipelines/checks.py`: `Problem`, `entry_problems` (one entry on
+  its own) and `validate` (the whole pipeline).
+  - Entries are built as `Pipeline.connect` builds them: in the pipeline's
+    folder, with shared values resolved and construction warnings silenced.
+  - Settings are checked against `model_fields`, the new `SETTING_ALIASES`
+    (LLM: `prompt`) and `RENAMED_SETTINGS`, which gives a warning.
+  - The single input nothing makes is the page; any others get a warning,
+    with a suggested close match.
+  - Types come from the new public `cards.run_types`. A `Link` stands for
+    whatever its task was given.
+  - API keys are looked up in the environment and in `PipelineEnv(...).entries()`.
+- Tests: `tests/unit/test_pipeline_definition.py` and
+  `tests/unit/test_pipeline_checks.py`, on the made-up herbarium pipeline in
+  `tests/data/definition/`.
+
+### Spec
+
 `collectra/pipelines/definition.py`: `PipelineDefinition`, the pipeline file
 as data, separate from the runnable `Pipeline`.
 
@@ -273,6 +315,11 @@ a `collectra_guide` tool, since clients do not reliably read MCP resources.
 
 ### Tools
 
+The tools are written first as plain Python functions, each with a pydantic
+model of its input, in `collectra/assistant/tools/`. The builder MCP server,
+the per-pipeline results server (whose tools move there too) and the GUI's
+chat tab (phase 5) are thin front ends on the same functions.
+
 | Tool | Read only | Does |
 |---|---|---|
 | `collectra_guide` | yes | The full guide. |
@@ -305,7 +352,43 @@ No tool takes a whole YAML document: every change goes through a checked edit.
 
 ---
 
-## Phase 5: Previews and getting it to curators
+## Phase 5: A chat tab in the GUI
+
+A `chat` tab, opened in any panel as the DAG and tables are, in a pipeline's
+GUI and in a general Collectra window with no pipeline open (for starting
+one).
+
+- **The conversation** runs in the GUI's backend with a pydantic-ai agent,
+  so any provider works: Anthropic, OpenAI, Google, Mistral, or a local model
+  with ollama. The model is chosen in the tab (a shared value such as `llm:`
+  is offered first). Replies stream into the tab.
+- **Tools**: the functions of phase 4, called directly, with no HTTP link.
+  The builder tools are always there; the results tools are added when a
+  pipeline with pages is open.
+- **What the GUI knows, the chat knows**: the open page, the selected
+  artefact and its crop go with each message, so "this label" works and the
+  model can see the crop without it being attached.
+- **One chat, two kinds of change**. A results edit changes one page; a
+  pipeline edit changes every page from then on. Tool names and descriptions
+  keep them apart, and a pipeline edit asks "Apply?" in the tab before it is
+  written. Results edits go to `edits.yaml` and pipeline edits to
+  `pipeline_edits.yaml`, as now, and both can be undone.
+  The natural loop this makes possible: check results, see the same mistake
+  on several pages, change the prompt, re-run a page, compare.
+- **Each tool call** shows as a short row that opens to show the details
+  ("Edited genus on page 12: Acacia → Banksia").
+- **Edits show at once**: a results edit reloads the page, a pipeline edit
+  redraws the DAG tab.
+- **Cost**: the tab shows the tokens and cost of the conversation so far,
+  from the agent's usage.
+- **Saved** in the pipeline's folder (or the user's state folder with no
+  pipeline), so a conversation can be picked up again.
+- **Smaller models**: fewer tools are offered at a time to a local model,
+  which handles long tool lists less well (to be measured).
+
+---
+
+## Phase 6: Previews and getting it to curators
 
 - Live preview: when the GUI is open, it shows the graph of the pipeline
   being edited and updates after each edit (in the way `gui_show` works for
@@ -317,8 +400,8 @@ No tool takes a whole YAML document: every change goes through a checked edit.
 
 ## Open questions
 
-- Which app curators will use: Claude Desktop, or the existing GUI's
-  assistant link? This decides phase 5.
+- Which app curators will use: decided 2026-12-07, the GUI's chat tab
+  (phase 5). The MCP servers stay for Claude Desktop and Claude Code.
 - Training from the MCP: a curator who needs a detector needs annotated
   images. For now the builder only says what is needed; guiding annotation
   and training could be a later phase.

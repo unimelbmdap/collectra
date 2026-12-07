@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 import yaml
 from cappa import Arg
@@ -198,6 +198,8 @@ class LLM(TextOutputTask):
     """
 
     accepts_many = True
+    # Other names a pipeline file may give a setting.
+    SETTING_ALIASES: ClassVar[dict[str, str]] = {"prompt": "template"}
     category = TaskCategory.EXTRACT_FIELDS
     requires = (
         Requirement.install("collectra[ml]"),
