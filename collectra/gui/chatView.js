@@ -119,6 +119,83 @@
         return state === 'running' ? 400 : null;
     }
 
+    // What the assistant is doing now, for the line under the conversation:
+    // thinking (before a reply, or after a tool), writing, using a tool, or
+    // waiting for the curator to apply an edit. null when idle.
+    const THINKING = { kind: 'thinking', text: 'Thinking' };
+    function chatActivity(events, state) {
+        if (state === 'waiting') return { kind: 'waiting', text: 'Waiting for you to apply or not' };
+        if (state !== 'running') return null;
+        let last = null;
+        for (let i = (events || []).length - 1; i >= 0; i--) {
+            if (events[i].type !== 'usage' && events[i].type !== 'changed') { last = events[i]; break; }
+        }
+        if (last && last.type === 'text') return { kind: 'writing', text: 'Writing' };
+        if (last && last.type === 'tool') return { kind: 'tool', text: toolLabel(last.name) };
+        return THINKING;
+    }
+
+    // --- formatting a reply: a small, safe subset of Markdown ------------------------
+    // Blocks: headings, paragraphs, lists and code; the page builds them as
+    // elements with textContent, so a reply can never add HTML.
+
+    const BULLET = /^\s*[-*•]\s+(.*)$/;
+    const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+    const HEADING = /^(#{1,6})\s+(.*)$/;
+
+    function markdownBlocks(text) {
+        const blocks = [];
+        const lines = String(text || '').split('\n');
+        let paragraph = [];
+        let list = null;
+        const endParagraph = () => {
+            if (paragraph.length) blocks.push({ type: 'paragraph', text: paragraph.join('\n') });
+            paragraph = [];
+        };
+        const endList = () => { if (list) blocks.push(list); list = null; };
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (line.trim().startsWith('```')) {
+                endParagraph(); endList();
+                const code = [];
+                for (i++; i < lines.length && !lines[i].trim().startsWith('```'); i++) code.push(lines[i]);
+                blocks.push({ type: 'code', text: code.join('\n') });
+                continue;
+            }
+            const heading = line.match(HEADING);
+            const bullet = line.match(BULLET);
+            const numbered = !bullet && line.match(NUMBERED);
+            if (heading) {
+                endParagraph(); endList();
+                blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] });
+            } else if (bullet || numbered) {
+                endParagraph();
+                const ordered = Boolean(numbered);
+                if (list && list.ordered !== ordered) endList();
+                if (!list) list = { type: 'list', ordered, items: [] };
+                list.items.push((bullet || numbered)[1]);
+            } else if (!line.trim()) {
+                endParagraph(); endList();
+            } else {
+                endList();
+                paragraph.push(line);
+            }
+        }
+        endParagraph(); endList();
+        return blocks;
+    }
+
+    const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\s][^*\n]*\*)/;
+
+    function inlineParts(text) {
+        return String(text).split(INLINE).filter(Boolean).map((piece) => {
+            if (piece.startsWith('**') && piece.endsWith('**') && piece.length > 4) return { text: piece.slice(2, -2), bold: true };
+            if (piece.startsWith('`') && piece.endsWith('`') && piece.length > 2) return { text: piece.slice(1, -1), code: true };
+            if (INLINE.test(piece) && piece.startsWith('*')) return { text: piece.slice(1, -1), italic: true };
+            return { text: piece };
+        });
+    }
+
     function failure(error) {
         return { success: false, error: (error && error.message) || String(error) };
     }
@@ -134,12 +211,19 @@
     // The conversation as the tab knows it, without the page:
     // api is window.pywebview.api, selected() the id of the selected
     // artefact (or ''), and onUpdate(view) is called after every change.
+    // A message shows at once, with "Thinking", before the backend has it.
     function createChatSession({ api, selected, onUpdate }) {
         let events = [];
         let since = 0;
+        let pending = null; // a message sent that the events do not have yet
         const state = { state: 'idle', usage: null, model: '', problem: '' };
 
-        const view = () => ({ items: chatItems(events), ...state });
+        const view = () => {
+            const items = chatItems(events);
+            if (pending !== null) items.push({ kind: 'user', text: pending });
+            const activity = pending !== null ? THINKING : chatActivity(events, state.state);
+            return { items, activity, ...state };
+        };
         const update = () => onUpdate(view());
 
         // Fetch what has happened; returns whether to poll again.
@@ -152,6 +236,7 @@
             }
             events = events.concat(result.events);
             since = result.since;
+            if (result.events.some((event) => event.type === 'user')) pending = null;
             Object.assign(state, { state: result.state, usage: result.usage, model: result.model });
             update();
             return pollDelay(result.state) !== null;
@@ -159,9 +244,16 @@
 
         async function send(text) {
             if (!text || !text.trim()) return false;
+            pending = text;
+            state.problem = '';
+            update();
             const result = await ask(() => api.chat_send(text, selected() || ''));
-            state.problem = result.success ? '' : result.error;
-            if (result.success) state.state = 'running';
+            if (result.success) {
+                state.state = 'running';
+            } else {
+                pending = null;
+                state.problem = result.error;
+            }
             update();
             return result.success;
         }
@@ -182,6 +274,7 @@
             await ask(() => api.chat_new());
             events = [];
             since = 0;
+            pending = null;
             state.problem = '';
             await poll();
         }
@@ -205,34 +298,85 @@
         return node;
     }
 
-    const STATUS_MARKS = { running: '…', ok: '✓', failed: '!' };
+    function svgIcon(path) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('aria-hidden', 'true');
+        const shape = document.createElementNS(ns, 'path');
+        shape.setAttribute('d', path);
+        shape.setAttribute('fill', 'currentColor');
+        svg.append(shape);
+        return svg;
+    }
+    const SEND_ICON = 'M8 2.5l5 5-1.1 1.1-3.1-3.1V13.5H7.2V5.5L4.1 8.6 3 7.5z';
+    const STOP_ICON = 'M4 4h8v8H4z';
+    const NEW_ICON = 'M7.25 3h1.5v4.25H13v1.5H8.75V13h-1.5V8.75H3v-1.5h4.25z';
+
+    function inlineNodes(text) {
+        return inlineParts(text).map((part) => {
+            if (part.bold) return el('strong', '', part.text);
+            if (part.italic) return el('em', '', part.text);
+            if (part.code) return el('code', '', part.text);
+            return document.createTextNode(part.text);
+        });
+    }
+
+    function markdownNode(text) {
+        const box = el('div', 'chat-message chat-assistant');
+        for (const block of markdownBlocks(text)) {
+            if (block.type === 'code') {
+                const pre = el('pre', 'chat-code');
+                pre.append(el('code', '', block.text));
+                box.append(pre);
+            } else if (block.type === 'list') {
+                const list = el(block.ordered ? 'ol' : 'ul');
+                for (const item of block.items) {
+                    const li = el('li');
+                    li.append(...inlineNodes(item));
+                    list.append(li);
+                }
+                box.append(list);
+            } else {
+                const node = el(block.type === 'heading' ? 'h4' : 'p');
+                node.append(...inlineNodes(block.text));
+                box.append(node);
+            }
+        }
+        return box;
+    }
+
+    const STATUS_MARKS = { running: '', ok: '✓', failed: '!' };
 
     function itemNode(item, actions) {
-        if (item.kind === 'user' || item.kind === 'assistant') {
-            return el('div', 'chat-message chat-' + item.kind, item.text);
-        }
+        if (item.kind === 'user') return el('div', 'chat-message chat-user', item.text);
+        if (item.kind === 'assistant') return markdownNode(item.text);
         if (item.kind === 'tool') {
             const row = el('div', 'chat-tool chat-tool-' + item.status);
-            row.append(el('span', 'chat-tool-mark', STATUS_MARKS[item.status]), el('span', '', item.label));
+            const mark = el('span', 'chat-tool-mark', STATUS_MARKS[item.status]);
+            row.append(mark, el('span', 'chat-tool-label', item.label));
             if (item.detail) row.append(el('span', 'chat-tool-detail', item.detail));
             return row;
         }
         if (item.kind === 'approval') {
-            const box = el('div', 'chat-approval');
-            box.append(el('div', 'chat-approval-what', item.label + (item.reason ? ': ' + item.reason : '')));
+            const box = el('div', 'chat-approval' + (item.decided === null ? ' chat-approval-open' : ''));
+            box.append(el('div', 'chat-approval-what', item.label));
+            if (item.reason) box.append(el('div', 'chat-approval-reason', item.reason));
             if (item.decided === null) {
                 const yes = el('button', 'chat-btn chat-btn-primary', 'Apply');
-                const no = el('button', 'chat-btn', 'Don\'t');
+                const no = el('button', 'chat-btn', 'Don\'t apply');
                 yes.type = no.type = 'button';
-                yes.addEventListener('click', () => actions.decide(item.id, true));
-                no.addEventListener('click', () => actions.decide(item.id, false));
+                yes.addEventListener('click', () => { yes.disabled = no.disabled = true; actions.decide(item.id, true); });
+                no.addEventListener('click', () => { yes.disabled = no.disabled = true; actions.decide(item.id, false); });
                 const row = el('div', 'chat-approval-buttons');
-                row.append(el('span', '', 'Apply?'), yes, no);
+                row.append(yes, no);
                 box.append(row);
             } else {
                 const failed = item.status === 'failed';
-                box.append(el('div', 'chat-approval-decided',
-                    !item.decided ? 'Not applied.' : failed ? 'Applied, but it failed.' : 'Applied.'));
+                const said = !item.decided ? 'Not applied' : failed ? 'Applied, but it failed' : 'Applied';
+                box.append(el('div', 'chat-approval-decided ' + (item.decided && !failed ? 'chat-yes' : 'chat-no'), said));
             }
             return box;
         }
@@ -241,10 +385,37 @@
             const button = el('button', 'chat-btn chat-btn-primary', 'Restart');
             button.type = 'button';
             button.addEventListener('click', () => actions.restart());
-            box.append(el('span', '', 'The pipeline changed. Restart the window to use it.'), button);
+            box.append(el('span', '', 'The pipeline has changed. Restart the window to use it.'), button);
             return box;
         }
         return el('div', 'chat-' + item.kind, item.text);
+    }
+
+    function activityNode(activity) {
+        const row = el('div', 'chat-activity chat-activity-' + activity.kind);
+        const dots = el('span', 'chat-dots');
+        dots.append(el('span'), el('span'), el('span'));
+        row.append(dots, el('span', '', activity.text));
+        return row;
+    }
+
+    const SUGGESTIONS = [
+        'What does this pipeline do?',
+        'Check the values on this page',
+        'Start a new pipeline that reads the labels on my specimen photos',
+    ];
+
+    function welcomeNode(useSuggestion) {
+        const box = el('div', 'chat-welcome');
+        box.append(el('div', 'chat-welcome-title', 'Ask the assistant'),
+            el('div', 'chat-welcome-text', 'It can check these results, and build or change pipelines. It asks before it changes a pipeline.'));
+        for (const text of SUGGESTIONS) {
+            const button = el('button', 'chat-suggestion', text);
+            button.type = 'button';
+            button.addEventListener('click', () => useSuggestion(text));
+            box.append(button);
+        }
+        return box;
     }
 
     // Draw the chat into rootEl. selected() gives the selected artefact's id;
@@ -254,25 +425,33 @@
         const header = el('div', 'chat-header');
         const model = el('input', 'chat-model');
         model.placeholder = 'provider:model';
-        model.title = 'The model that answers, such as anthropic:claude-opus-5-5 or ollama:qwen2.5vl:7b';
+        model.spellcheck = false;
+        model.title = 'The model that answers, such as anthropic:claude-opus-5-5 or ollama:qwen2.5vl:7b. Press Enter to use it.';
         const cost = el('span', 'chat-cost');
-        const fresh = el('button', 'chat-btn', 'New chat');
+        const fresh = el('button', 'chat-icon-btn');
         fresh.type = 'button';
+        fresh.title = 'New chat';
+        fresh.setAttribute('aria-label', 'New chat');
+        fresh.append(svgIcon(NEW_ICON));
         header.append(model, cost, fresh);
+
         const log = el('div', 'chat-log');
         const problem = el('div', 'chat-problem');
-        const form = el('div', 'chat-form');
+        const composer = el('div', 'chat-composer');
         const input = el('textarea', 'chat-input');
-        input.rows = 2;
-        input.placeholder = 'Ask about these results, or what the pipeline should do…';
-        const button = el('button', 'chat-btn chat-btn-primary', 'Send');
+        input.rows = 1;
+        input.placeholder = 'Message the assistant…';
+        const button = el('button', 'chat-send');
         button.type = 'button';
-        form.append(input, button);
-        rootEl.append(header, log, problem, form);
+        composer.append(input, button);
+        const hint = el('div', 'chat-hint', 'Enter to send, Shift+Enter for a new line');
+        rootEl.append(header, log, problem, composer, hint);
 
         let timer = null;
         let destroyed = false;
         let lastCount = -1;
+        let lastDrawn = '';
+        let current = { state: 'idle' };
 
         const session = createChatSession({ api, selected, onUpdate: draw });
         const actions = {
@@ -280,18 +459,45 @@
             restart,
         };
 
+        function fit() {
+            input.style.height = 'auto';
+            input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+        }
+
+        function drawButton() {
+            const running = current.state === 'running' || (current.activity && current.activity.kind === 'thinking');
+            button.replaceChildren(svgIcon(running ? STOP_ICON : SEND_ICON));
+            button.title = running ? 'Stop' : 'Send';
+            button.setAttribute('aria-label', button.title);
+            button.classList.toggle('chat-send-stop', running);
+            button.disabled = !running && (!input.value.trim() || current.state === 'waiting');
+        }
+
         function draw(view) {
             if (destroyed) return;
-            const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-            log.replaceChildren(...view.items.map((item) => itemNode(item, actions)));
-            if (atBottom || view.items.length !== lastCount) log.scrollTop = log.scrollHeight;
-            lastCount = view.items.length;
+            current = view;
+            // Redraw the conversation only when it changed, so animations
+            // (the dots, a tool's spinner) run smoothly between polls.
+            const drawn = JSON.stringify([view.items, view.activity]);
+            if (drawn !== lastDrawn) {
+                lastDrawn = drawn;
+                const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+                const nodes = view.items.map((item) => itemNode(item, actions));
+                if (view.activity) nodes.push(activityNode(view.activity));
+                if (!nodes.length) {
+                    nodes.push(welcomeNode((text) => { input.value = text; fit(); drawButton(); input.focus(); }));
+                }
+                log.replaceChildren(...nodes);
+                if (nearBottom || view.items.length !== lastCount) log.scrollTop = log.scrollHeight;
+                lastCount = view.items.length;
+            }
             if (document.activeElement !== model) model.value = view.model || '';
             cost.textContent = costText(view.usage);
+            cost.title = 'The cost of this conversation so far';
             problem.textContent = view.problem || '';
-            const running = view.state === 'running';
-            button.textContent = running ? 'Stop' : 'Send';
             input.disabled = view.state === 'waiting';
+            input.placeholder = view.state === 'waiting' ? 'Apply the change above, or not, to go on' : 'Message the assistant…';
+            drawButton();
         }
 
         async function loop() {
@@ -301,16 +507,23 @@
         }
 
         async function submit() {
-            if (session.view().state === 'running') { await session.stop(); loop(); return; }
-            if (await session.send(input.value)) { input.value = ''; loop(); }
+            if (button.classList.contains('chat-send-stop')) { await session.stop(); loop(); return; }
+            const text = input.value;
+            if (!text.trim()) return;
+            input.value = '';
+            fit();
+            if (await session.send(text)) loop();
+            else { input.value = text; fit(); drawButton(); }
         }
 
         button.addEventListener('click', submit);
+        input.addEventListener('input', () => { fit(); drawButton(); });
         input.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); }
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
         });
         fresh.addEventListener('click', async () => { await session.newChat(); input.focus(); });
         model.addEventListener('change', async () => { await session.setModel(model.value); });
+        model.addEventListener('keydown', (event) => { if (event.key === 'Enter') model.blur(); });
 
         loop();
         return {
@@ -319,7 +532,10 @@
         };
     }
 
-    const api = { chatItems, toolLabel, costText, pollDelay, createChatSession, createChatView };
+    const api = {
+        chatItems, chatActivity, markdownBlocks, inlineParts, toolLabel, costText, pollDelay,
+        createChatSession, createChatView,
+    };
     if (typeof module !== 'undefined') module.exports = api;
     else Object.assign(window, api);
 })();

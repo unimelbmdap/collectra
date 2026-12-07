@@ -324,7 +324,8 @@ class Chat:
                 "type": "usage",
                 "input_tokens": usage.input_tokens,
                 "output_tokens": usage.output_tokens,
-                "cost": usage.cost,
+                # A provider's price is a Decimal, which JSON cannot hold.
+                "cost": None if usage.cost is None else float(usage.cost),
             }
         )
         if isinstance(result.output, DeferredToolRequests):
@@ -340,9 +341,12 @@ class Chat:
             elif future.exception() is not None:
                 error = future.exception()
                 self._emit({"type": "error", "message": str(error) or repr(error)})
+            try:
+                self._save()
+            except Exception as error:  # the turn must still end
+                self._emit({"type": "error", "message": f"Could not save: {error}"})
             self._state = "waiting" if self._pending else "idle"
             self._future = None
-            self._save()
             self._lock.notify_all()
 
     def _save(self):

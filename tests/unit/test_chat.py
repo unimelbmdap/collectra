@@ -385,3 +385,32 @@ def test_the_model_can_be_changed(tmp_path, labels):
     chat.send("a")
     chat.wait()
     assert events(chat, "text")[-1]["text"] == "From the other model."
+
+
+def test_a_priced_answer_is_saved_and_its_cost_shown(tmp_path, labels, monkeypatch):
+    from decimal import Decimal
+
+    from pydantic_ai.usage import RunUsage
+
+    # Providers' prices come as a Decimal, which JSON cannot hold.
+    monkeypatch.setattr(RunUsage, "cost", property(lambda self: Decimal("0.0125")))
+    chat = make_chat(tmp_path, script(["Hello."]), labels)
+    chat.send("Hi")
+    chat.wait(timeout=10)
+    polled = chat.poll(0)
+    assert polled["state"] == "idle"
+    assert polled["usage"]["cost"] == 0.0125
+    assert json.loads(chat.path.read_text())["events"][-1]["cost"] == 0.0125
+
+
+def test_a_turn_that_cannot_be_saved_still_ends(tmp_path, labels, monkeypatch):
+    chat = make_chat(tmp_path, script(["Hello."]), labels)
+
+    def fail():
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(chat, "_save", fail)
+    chat.send("Hi")
+    chat.wait(timeout=10)
+    assert chat.poll(0)["state"] == "idle"
+    assert "the disk is full" in events(chat, "error")[0]["message"]

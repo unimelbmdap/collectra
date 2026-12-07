@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const {
-    chatItems, toolLabel, costText, pollDelay, createChatSession,
+    chatItems, toolLabel, costText, pollDelay, createChatSession, chatActivity, markdownBlocks, inlineParts,
 } = require('../collectra/gui/chatView.js');
 
 const html = fs.readFileSync(require.resolve('../collectra/gui/index.html'), 'utf8');
@@ -79,6 +79,70 @@ describe('chatItems (what the chat shows, from the events)', () => {
             { kind: 'error', text: 'no API key' },
             { kind: 'note', text: 'Stopped.' },
         ]);
+    });
+});
+
+describe('chatActivity (what the assistant is doing now)', () => {
+    it('is thinking after a message, before any reply', () => {
+        expect(chatActivity([{ type: 'user', text: 'Hi' }], 'running')).toEqual({ kind: 'thinking', text: 'Thinking' });
+    });
+
+    it('is writing while a reply comes in', () => {
+        expect(chatActivity([{ type: 'user' }, { type: 'text', text: 'Hel' }], 'running'))
+            .toEqual({ kind: 'writing', text: 'Writing' });
+    });
+
+    it('says which tool it is using', () => {
+        const events = [{ type: 'user' }, { type: 'tool', id: 'c0', name: 'read_page', args: {} }];
+        expect(chatActivity(events, 'running')).toEqual({ kind: 'tool', text: 'Read a page' });
+    });
+
+    it('is thinking again once a tool has answered or an edit is decided', () => {
+        for (const last of [{ type: 'tool_result', id: 'c0', ok: true }, { type: 'decided', id: 'c0', approved: true }]) {
+            expect(chatActivity([{ type: 'user' }, last], 'running').kind).toBe('thinking');
+        }
+    });
+
+    it('waits for the curator to apply an edit', () => {
+        expect(chatActivity([{ type: 'approval', id: 'c0', name: 'add_task', args: {} }], 'waiting'))
+            .toEqual({ kind: 'waiting', text: 'Waiting for you to apply or not' });
+    });
+
+    it('is nothing when idle', () => {
+        expect(chatActivity([{ type: 'user' }, { type: 'text', text: 'Hi.' }], 'idle')).toBe(null);
+    });
+});
+
+describe('markdownBlocks (a reply, formatted)', () => {
+    it('makes paragraphs, headings, lists and code', () => {
+        const text = '## Plan\n\nI will:\n\n- find the labels\n- read them\n\n1. first\n2. second\n\n```yaml\nllm: x\n```\nDone.';
+        expect(markdownBlocks(text).map((b) => b.type)).toEqual(['heading', 'paragraph', 'list', 'list', 'code', 'paragraph']);
+        const [heading, , bullets, numbers, code] = markdownBlocks(text);
+        expect(heading).toMatchObject({ level: 2, text: 'Plan' });
+        expect(bullets).toEqual({ type: 'list', ordered: false, items: ['find the labels', 'read them'] });
+        expect(numbers.ordered).toBe(true);
+        expect(code).toEqual({ type: 'code', text: 'llm: x' });
+    });
+
+    it('keeps the lines of a paragraph together', () => {
+        expect(markdownBlocks('one\ntwo')).toEqual([{ type: 'paragraph', text: 'one\ntwo' }]);
+    });
+
+    it('shows a code block that is still coming', () => {
+        expect(markdownBlocks('```\nllm:')).toEqual([{ type: 'code', text: 'llm:' }]);
+    });
+});
+
+describe('inlineParts', () => {
+    it('finds bold, italic and code', () => {
+        expect(inlineParts('a **bold** and *it* and `code`')).toEqual([
+            { text: 'a ' }, { text: 'bold', bold: true }, { text: ' and ' },
+            { text: 'it', italic: true }, { text: ' and ' }, { text: 'code', code: true },
+        ]);
+    });
+
+    it('leaves plain text alone', () => {
+        expect(inlineParts('2 * 3 = 6')).toEqual([{ text: '2 * 3 = 6' }]);
     });
 });
 
@@ -195,6 +259,21 @@ describe('createChatSession (the chat tab without its page)', () => {
         await session.decide('c0', true);
         await run(session);
         expect(session.view().items.map((i) => i.kind)).toEqual(['user', 'approval', 'assistant']);
+    });
+
+    it('shows the message and that it is thinking at once, before the backend answers', async () => {
+        const api = fakeApi([]);
+        const shown = [];
+        let answer;
+        api.chat_send = () => new Promise((resolve) => { answer = resolve; });
+        const session = createChatSession({ api, selected: () => '', onUpdate: (view) => shown.push(view) });
+        const sending = session.send('Hi');
+        const first = shown[shown.length - 1];
+        expect(first.items).toEqual([{ kind: 'user', text: 'Hi' }]);
+        expect(first.activity).toEqual({ kind: 'thinking', text: 'Thinking' });
+        answer({ success: false, error: 'still answering' });
+        await sending;
+        expect(session.view().items).toEqual([]);
     });
 
     it('does not send a blank message', async () => {

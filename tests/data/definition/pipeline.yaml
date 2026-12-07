@@ -1,0 +1,53 @@
+# A pipeline for the definition tests. Its layout is deliberately mixed, as
+# hand-written pipelines are: two list styles, block text, quoted values.
+Herbarium:
+  type: collectra.Pipeline
+  ext: herb
+  version: 1.0
+  description: Read the labels of herbarium sheets, with a description that is long enough to wrap.
+
+label_detector:
+  type: collectra.ObjectDetectorRFDETR
+  description: Find the label on a sheet.
+  model: label_detector.pt
+  input: sheet
+  output:
+  - label
+  - barcode
+  orient:
+  - label
+
+
+label_type:
+  type: collectra.ImageClassifierTorchvision
+  model: label_type.pt
+  input: label
+  output:
+    - handwritten
+    - printed
+
+llm: claude-sonnet-5-5
+system_prompt: |
+ You are a botanist who reads herbarium labels.
+
+# Known genera. Not every genus is here.
+genera_lookup:
+  type: collectra.EntityLookup
+  file: genera.txt
+  description: "Genus names: not exhaustive"
+
+label_reader:
+  type: collectra.LLM
+  model: llm   # the shared value above
+  input: label
+  output:
+  - genus
+  - collector
+  system: system_prompt
+  tools: [genera_lookup]
+  template: |
+    Read the label.
+
+    {label}
+
+# The end of the file.
