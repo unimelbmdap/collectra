@@ -45,6 +45,12 @@ execution. The default is ``sam3.1``. This uses the image detector/segmenter
 weights from the SAM3.1 checkpoint; it does not use video tracking or Object
 Multiplex. ``sam3`` selects the older checkpoint.
 
+Settings
+--------
+
+.. collectra-task:: collectra.ImageSegmenterSam3
+   :no-description:
+
 Installation
 ------------
 
@@ -527,6 +533,12 @@ See the `RF-DETR segmentation models
 `training documentation <https://rfdetr.roboflow.com/latest/learn/train/>`_
 for upstream model and hardware details.
 
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.ImageSegmenterRFDETR
+   :no-description:
+
 YOLO segmentation
 -----------------
 
@@ -618,3 +630,9 @@ predicted pixels. Only configured output classes are returned.
 See the `Ultralytics segmentation documentation
 <https://docs.ultralytics.com/tasks/segment/>`_ for model variants and upstream
 training details.
+
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.ImageSegmenterYOLO
+   :no-description:

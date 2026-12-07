@@ -11,7 +11,7 @@ from rich.table import Table
 from rich.text import Text
 
 from collectra import registry
-from collectra.cards import TaskCard, task_card, task_summary
+from collectra.cards import TaskCard, setting_type, task_card, task_summary
 from collectra.cli import Positional, command
 
 __all__ = ["COMMANDS", "CollectraApp"]
@@ -23,19 +23,6 @@ def _console() -> Console:
 
 def _needs(requires) -> str:
     return ", ".join(requirement.label for requirement in requires)
-
-
-def _setting_type(schema: dict[str, Any]) -> str:
-    """A setting's type in a word or two, from its JSON Schema."""
-    if "anyOf" in schema:
-        kinds = [_setting_type(option) for option in schema["anyOf"]]
-        return " or ".join(dict.fromkeys(kinds))
-    if schema.get("format") == "path":
-        return "path"
-    kind = schema.get("type", "any")
-    if kind == "array":
-        return f"list of {_setting_type(schema.get('items', {}))}"
-    return {"null": "none", "object": "mapping"}.get(kind, kind)
 
 
 def _settings_table(card: TaskCard) -> Table:
@@ -53,7 +40,7 @@ def _settings_table(card: TaskCard) -> Table:
             shown = Text("" if default is None else repr(default))
         table.add_row(
             Text(name),
-            Text(_setting_type(schema)),
+            Text(setting_type(schema)),
             shown,
             Text(schema.get("description", "")),
         )

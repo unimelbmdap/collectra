@@ -33,17 +33,8 @@ all the outputs with ``prompt``, or one for each with ``prompts``:
 Settings
 --------
 
-``model``
-    A fine-tuned SAM 3 checkpoint. Leave it out to use Meta's released weights.
-``version``
-    Which of Meta's released weights to download: ``sam3.1`` (the default) or
-    ``sam3``.
-``threshold``
-    Minimum confidence for a detection, from 0 to 1 (default 0.5).
-``device``
-    Where to run the model (default ``cuda``).
-
-``resolution`` has no effect: SAM 3 always works at its own image size.
+.. collectra-task:: collectra.ObjectDetectorSam3
+   :no-description:
 
 Fine-tuning
 -----------

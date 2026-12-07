@@ -8,10 +8,15 @@ task's card (see ``collectra.cards``).
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, WithJsonSchema
 
-__all__ = ["Requirement", "RequirementKind", "TaskCategory"]
+__all__ = ["ModelSetting", "Requirement", "RequirementKind", "TaskCategory"]
+
+# A model setting: a pipeline file gives it as text (a file, or a model's
+# name), and the task puts the loaded model in its place as it runs.
+ModelSetting = Annotated[Any, WithJsonSchema({"type": "string"})]
 
 
 class TaskCategory(StrEnum):

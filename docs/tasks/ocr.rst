@@ -31,6 +31,12 @@ The example expects ``lines`` crops in the results. To OCR whole images, use
 the root image node as ``input`` instead. Use :doc:`text` to join OCR output and
 :doc:`../artefacts/text` to evaluate it.
 
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.OCRSuraya
+   :no-description:
+
 OCRHuggingFace
 --------------
 
@@ -98,3 +104,9 @@ memory use further.
 ``--wandb`` logs each epoch's training loss, validation loss and character
 error rate to Weights & Biases in project ``<pipeline-directory>-<task>``, with
 the output directory name as the run name.
+
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.OCRHuggingFace
+   :no-description:

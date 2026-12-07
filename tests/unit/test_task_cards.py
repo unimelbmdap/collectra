@@ -224,3 +224,12 @@ def test_a_task_s_own_settings_come_before_those_every_task_has(cards):
 
 def test_a_card_says_which_settings_must_be_given(cards):
     assert cards["collectra.LLM"].settings["required"] == ["model"]
+
+
+@pytest.mark.parametrize("name", TASKS)
+def test_every_setting_has_a_type(name, cards):
+    from collectra.cards import setting_type
+
+    properties = cards[name].settings["properties"]
+    untyped = [key for key, value in properties.items() if "any" in setting_type(value)]
+    assert not untyped

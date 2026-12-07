@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from collectra.cli import command
 from collectra.types.images import Image, ImageCrop, open_oriented
@@ -12,6 +12,7 @@ from collectra.utils import change_dir
 
 from ...logger import get_logger
 from ..base import Task
+from ..metadata import ModelSetting
 from .base import (
     Batch,
     Epochs,
@@ -59,7 +60,7 @@ label_detector:
   - barcode
 """
 
-    model: Any = Field(
+    model: ModelSetting = Field(
         default=None,
         description="The trained model file, or a DETR model's name on Hugging "
         "Face. Empty uses facebook/detr-resnet-50, a starting point for "

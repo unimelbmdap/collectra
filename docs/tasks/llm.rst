@@ -194,6 +194,12 @@ against the table: quotes and a leading ``IRN`` are dropped, and an answer that
 is not one of the ids (``none``, a name, an id from somewhere else) is saved as
 empty. One that is neither empty nor "none" is logged as a warning.
 
+Settings
+--------
+
+.. collectra-task:: collectra.LLM
+   :no-description:
+
 Commands
 --------
 

@@ -1,6 +1,6 @@
 # Plan: a Collectra MCP for building pipelines
 
-Status: agreed 2026-12-07. Phase 1a–1e done 2026-12-07; 1f (docs) or phase 2 next.
+Status: agreed 2026-12-07. Phase 1 (1a–1f) done 2026-12-07; phase 2 next.
 
 ## Goal
 
@@ -151,6 +151,14 @@ files only (the repo is not black-clean). Order: `LLM`, `LLMCanonicaliser`,
 tasks.
 
 ### 1f. Task reference in the docs
+
+Done 2026-12-07: `collectra/sphinx.py` (in `docs/conf.py`'s extensions),
+with `.. collectra-task:: TYPE` (option `:no-description:`, used on pages
+that already say what the task does) and `.. collectra-tasks::` (the table
+on the tasks index). Every task page has a Settings section built this way;
+the hand-written settings lists on the detector and SAM 3 pages are gone.
+`mkdocs.sh` installs Collectra with `--with-editable .`. Model settings typed
+`Any` are `ModelSetting`, which the schema shows as a string.
 
 A Sphinx directive, `.. collectra-task:: collectra.ObjectDetectorRFDETR`,
 that renders a card (summary, needs, takes and makes, settings table,

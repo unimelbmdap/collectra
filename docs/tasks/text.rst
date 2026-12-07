@@ -16,6 +16,12 @@ collection together. ``separator`` defaults to a newline.
       output: transcription
       separator: "\n"
 
+Settings
+--------
+
+.. collectra-task:: collectra.ConcatenateText
+   :no-description:
+
 Commands
 --------
 

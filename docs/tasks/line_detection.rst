@@ -26,6 +26,12 @@ Commands::
 Configure algorithm parameters in YAML. See :doc:`../quickstart` for a complete
 pipeline, and :doc:`../artefacts/image_crop` to extract or evaluate the lines.
 
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.LineDetectorRLSA
+   :no-description:
+
 LineDetectorSurya
 -----------------
 
@@ -47,3 +53,9 @@ Commands::
     collectra --pipeline pipeline.yaml task detect_lines run --help
 
 Both detectors accept the :doc:`shared run options <index>`.
+
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.LineDetectorSurya
+   :no-description:

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 from cappa import Arg
 
@@ -18,6 +18,7 @@ from collectra.types.images import (
     image_channel_count,
     read_tiff_channels,
 )
+from collectra.tasks.metadata import ModelSetting
 from collectra.types.links import Link
 from collectra.utils import threading_locked
 from ..machine_learning.training import run_training_command
@@ -197,7 +198,7 @@ label_type_classifier:
   - typewritten
 """
 
-    model: Any = Field(
+    model: ModelSetting = Field(
         default="resnet18",
         description="The trained model file, or the name of a torchvision "
         "network to start training from.",

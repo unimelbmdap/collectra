@@ -103,13 +103,15 @@ class ObjectDetector(Task):
     )
     orient: list[str] = Field(
         default_factory=list,
-        description="The outputs whose crops are turned upright, so text on "
-        "them reads the right way up.",
+        description="The outputs whose crops are turned upright by an "
+        "orientation model, so text on them reads the right way up. Each must "
+        "be one of the task's outputs.",
     )
     orienter_model: str | None = Field(
         default=None,
-        description="The orientation model used for orient. Empty uses the "
-        "published one.",
+        description="The orientation model used for orient, as a path from the "
+        "pipeline's folder. Empty uses the published one, downloaded when "
+        "first needed.",
     )
 
     # Crops oriented in one pass of the orientation model.

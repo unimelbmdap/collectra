@@ -13,6 +13,12 @@ Uses a Transformers DETR model to detect objects and return labelled image crops
 
 Choose output labels appropriate to your checkpoint or training annotations.
 
+Settings
+--------
+
+.. collectra-task:: collectra.ObjectDetectorDETR
+   :no-description:
+
 Commands
 --------
 

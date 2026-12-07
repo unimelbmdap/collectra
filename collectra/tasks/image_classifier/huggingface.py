@@ -15,6 +15,7 @@ from cappa import Arg
 
 from collectra.cli import command
 from collectra.types.images import Image
+from collectra.tasks.metadata import ModelSetting
 from collectra.types.links import Link
 from collectra.utils import threading_locked
 from ..machine_learning.training import run_training_command
@@ -110,7 +111,7 @@ label_type_classifier:
   - typewritten
 """
 
-    model: Any = Field(
+    model: ModelSetting = Field(
         default="google/vit-base-patch16-224-in21k",
         description="The trained model folder, or the name of an image "
         "classifier on Hugging Face to start training from.",

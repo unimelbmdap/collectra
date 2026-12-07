@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pydantic import Field, PrivateAttr
 
 from collectra.types.images import Image, ImageCrop, Orientation
 
 from ..base import Task
-from ..metadata import Requirement, TaskCategory
+from ..metadata import ModelSetting, Requirement, TaskCategory
 from ..object_detection.batching import image_cache_key
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ label_orienter:
 """
 
     # A checkpoint path, a loaded torchvision EfficientNet, or None for the default.
-    model: Any = Field(
+    model: ModelSetting = Field(
         default=None,
         description="An orientation model file. Empty uses the published one, "
         "downloaded when first needed.",

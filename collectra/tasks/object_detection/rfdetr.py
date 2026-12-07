@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Annotated, TYPE_CHECKING, Any
+from typing import Annotated, TYPE_CHECKING
 
 from pydantic import Field
 
@@ -29,6 +29,7 @@ from collectra.utils import change_dir
 
 from ...logger import get_logger
 from ..base import Task
+from ..metadata import ModelSetting
 from collectra.utils import threading_locked
 from ..machine_learning.class_names import (
     read_class_names,
@@ -162,7 +163,7 @@ label_detector:
   - label
 """
 
-    model: Any = Field(
+    model: ModelSetting = Field(
         default=None,
         description="The trained model file. Empty uses RF-DETR's pretrained "
         "base model, a starting point for training.",

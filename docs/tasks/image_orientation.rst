@@ -22,6 +22,12 @@ Object detectors can orient the crops of chosen classes themselves with their
       input: image
       output: oriented_image
 
+Settings
+--------
+
+.. collectra-task:: collectra.ImageOrienter
+   :no-description:
+
 Commands
 --------
 

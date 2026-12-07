@@ -29,6 +29,12 @@ Commands: ``run`` only, with the :doc:`shared run options <index>`::
 Here ``canonicalise`` is the configured name of a
 ``collectra.LLMCanonicaliser`` task. There is no ``train`` command.
 
+Settings
+~~~~~~~~
+
+.. collectra-task:: collectra.LLMCanonicaliser
+   :no-description:
+
 Finding an IRN
 --------------
 

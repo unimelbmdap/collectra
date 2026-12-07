@@ -12,6 +12,12 @@ pretrained variant or a checkpoint trained for your collection:
       input: image
       output: [label]
 
+Settings
+--------
+
+.. collectra-task:: collectra.ObjectDetectorRFDETR
+   :no-description:
+
 Commands
 ----------
 

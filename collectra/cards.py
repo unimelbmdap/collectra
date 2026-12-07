@@ -18,7 +18,7 @@ from collectra import registry
 from collectra.cli import split_docstring
 from collectra.tasks.metadata import Requirement, TaskCategory
 
-__all__ = ["TaskCard", "TaskSummary", "task_card", "task_summary"]
+__all__ = ["TaskCard", "TaskSummary", "setting_type", "task_card", "task_summary"]
 
 # Fields of every task that are not settings a pipeline file gives it.
 NOT_SETTINGS = {"name", "pipeline", "context"}
@@ -134,6 +134,19 @@ def _settings_schema(task_class: type) -> dict[str, Any]:
     schema = settings.model_json_schema(schema_generator=_LenientSchema)
     schema.pop("title", None)
     return schema
+
+
+def setting_type(schema: dict[str, Any]) -> str:
+    """A setting's type in a word or two, from its JSON Schema."""
+    if "anyOf" in schema:
+        kinds = [setting_type(option) for option in schema["anyOf"]]
+        return " or ".join(dict.fromkeys(kinds))
+    if schema.get("format") == "path":
+        return "path"
+    kind = schema.get("type", "any")
+    if kind == "array":
+        return f"list of {setting_type(schema.get('items', {}))}"
+    return {"null": "none", "object": "mapping"}.get(kind, kind)
 
 
 def _task_class(task: str | type) -> type:

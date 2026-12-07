@@ -33,6 +33,14 @@ task says so when the pipeline loads.
    image_orientation
    text
 
+All tasks
+---------
+
+Every task installed with Collectra, and with any other package that adds
+tasks. Each task's page has its settings.
+
+.. collectra-tasks::
+
 Command overview
 ----------------
 
