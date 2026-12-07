@@ -45,6 +45,29 @@ API_KEYS = {
 }
 
 
+# The checks, by what they look at:
+#   type      an entry's type cannot be loaded
+#   value     an entry cannot be built from its settings
+#   setting   a setting the task does not know, or knows by an old name
+#   model     a trained model the task needs is not there yet
+#   resource  a tool or lookup a task names is not a working resource
+#   api_key   a language model's provider, or its API key
+#   wiring    inputs and outputs: what makes what, and the names used
+#   types     an input of a kind of artefact its task cannot take
+#   loop      tasks that each need what the next makes
+Check = Literal[
+    "type",
+    "value",
+    "setting",
+    "model",
+    "resource",
+    "api_key",
+    "wiring",
+    "types",
+    "loop",
+]
+
+
 class Problem(BaseModel):
     """Something wrong with a pipeline.
 
@@ -53,19 +76,22 @@ class Problem(BaseModel):
             ``warning`` if it may run but probably not as meant.
         entry: The entry it is about.
         message: What is wrong and, where it can, what to do, in plain words.
+        check: Which check found it (see ``Check``), so problems of one kind
+            can be told apart without reading the message.
     """
 
     severity: Literal["error", "warning"]
     entry: str
     message: str
+    check: Check
 
 
-def _error(entry: str, message: str) -> Problem:
-    return Problem(severity="error", entry=entry, message=message)
+def _error(check: Check, entry: str, message: str) -> Problem:
+    return Problem(severity="error", entry=entry, message=message, check=check)
 
 
-def _warning(entry: str, message: str) -> Problem:
-    return Problem(severity="warning", entry=entry, message=message)
+def _warning(check: Check, entry: str, message: str) -> Problem:
+    return Problem(severity="warning", entry=entry, message=message, check=check)
 
 
 def _why(error: Exception) -> str:
@@ -87,14 +113,14 @@ def _build(definition: PipelineDefinition, name: str) -> tuple[Any, Any, list]:
     try:
         cls = load_type(definition.entry(name)["type"])
     except DefinitionError as error:
-        return None, None, [_error(name, str(error))]
+        return None, None, [_error("type", name, str(error))]
     settings = definition.resolved(name)
     try:
         with change_dir(definition.folder), warnings.catch_warnings():
             warnings.simplefilter("ignore")
             return cls, cls(name, **settings), []
     except Exception as error:  # a task may raise anything it likes
-        return cls, None, [_error(name, f"{name}: {_why(error)}")]
+        return cls, None, [_error("value", name, f"{name}: {_why(error)}")]
 
 
 def _setting_problems(definition: PipelineDefinition, name: str, cls: type) -> list:
@@ -108,6 +134,7 @@ def _setting_problems(definition: PipelineDefinition, name: str, cls: type) -> l
         if key in renamed:
             problems.append(
                 _warning(
+                    "setting",
                     name,
                     f"{key!r} is an old name for {renamed[key]!r}: use "
                     f"{renamed[key]!r} instead",
@@ -116,6 +143,7 @@ def _setting_problems(definition: PipelineDefinition, name: str, cls: type) -> l
         elif key not in known:
             problems.append(
                 _warning(
+                    "setting",
                     name,
                     f"{key!r} is not a setting of {type_name}, so it is ignored. "
                     "See the task's card for the settings it has.",
@@ -135,11 +163,16 @@ def _model_problems(definition: PipelineDefinition, name: str, cls: type) -> lis
         return []
     model = definition.resolved(name).get("model")
     if not model:
-        return [_warning(name, f"{name} has no trained model yet: {needs[0].detail}.")]
+        return [
+            _warning(
+                "model", name, f"{name} has no trained model yet: {needs[0].detail}."
+            )
+        ]
     path = (definition.folder / str(model)).expanduser()
     if isinstance(model, str) and path.suffix and not path.exists():
         return [
             _warning(
+                "model",
                 name,
                 f"{name}'s model file {model} is not there. Train the model, or "
                 "give the path of the file it was saved to.",
@@ -231,6 +264,7 @@ def _wiring_problems(definition: PipelineDefinition, graph: _Graph) -> list[Prob
         if task in names:
             problems.append(
                 _error(
+                    "wiring",
                     task,
                     f"{task!r} is the name of a task and of an artefact: give one "
                     "of them another name",
@@ -243,11 +277,12 @@ def _wiring_problems(definition: PipelineDefinition, graph: _Graph) -> list[Prob
                 close = difflib.get_close_matches(name, sorted(graph.makers), n=1)
                 if close:
                     message += f" Did you mean {close[0]!r}?"
-                problems.append(_warning(task, message))
+                problems.append(_warning("wiring", task, message))
             cls = graph.classes.get(task)
             if many and cls is not None and not cls.accepts_many:
                 problems.append(
                     _error(
+                        "wiring",
                         task,
                         f"{task} cannot take all of {name!r} at once: remove the "
                         f"'+' to run it once for each {name}",
@@ -259,6 +294,7 @@ def _wiring_problems(definition: PipelineDefinition, graph: _Graph) -> list[Prob
             if len(makers) > 1 and makers[0] != task:
                 problems.append(
                     _error(
+                        "wiring",
                         task,
                         f"{output!r} is made by both {makers[0]} and {task}: give "
                         "one of them another name",
@@ -279,6 +315,7 @@ def _type_problems(graph: _Graph, task: str, name: str) -> list[Problem]:
         return []
     return [
         _error(
+            "types",
             task,
             f"{task} takes {' or '.join(t.__name__ for t in takes)}, but "
             f"{name!r} is {' or '.join(g.__name__ for g in given)}",
@@ -302,6 +339,7 @@ def _loop_problems(definition: PipelineDefinition, graph: _Graph) -> list[Proble
     path = " → ".join([*tasks, tasks[0]])
     return [
         _error(
+            "loop",
             first,
             f"These tasks make a loop, each needing what the next makes: {path}",
         )
@@ -326,7 +364,7 @@ def _key_problems(definition: PipelineDefinition, task: str, built: Any) -> list
     try:
         provider = model_id(built.model).split(":", 1)[0]
     except LLMSetupError as error:
-        return [_error(task, str(error))]
+        return [_error("api_key", task, str(error))]
     keys = API_KEYS.get(provider)
     if not keys:
         return []
@@ -335,9 +373,10 @@ def _key_problems(definition: PipelineDefinition, task: str, built: Any) -> list
         return []
     return [
         _warning(
+            "api_key",
             task,
             f"{task} uses {built.model}, which needs {keys[0]}. Store it with "
-            f"`{definition.name.lower()} env set {keys[0]}`, or set it in the "
+            f"the pipeline's `env set {keys[0]}` command, or set it in the "
             "environment.",
         )
     ]
@@ -363,7 +402,7 @@ def validate(definition: PipelineDefinition) -> list[Problem]:
             try:
                 built[task].validate_resources(resources)
             except ValueError as error:
-                problems.append(_error(task, str(error)))
+                problems.append(_error("resource", task, str(error)))
         problems += _key_problems(definition, task, built[task])
     graph = _Graph(definition)
     problems += _wiring_problems(definition, graph)
@@ -378,5 +417,6 @@ def _named_by(definition: PipelineDefinition, task: str) -> set[str]:
     for key, value in definition.entry(task).items():
         if key in WIRING:
             continue
-        names.update(value if isinstance(value, list) else [value])
-    return {name for name in names if isinstance(name, str)}
+        values = value if isinstance(value, list) else [value]
+        names.update(item for item in values if isinstance(item, str))
+    return names

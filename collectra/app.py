@@ -1,4 +1,5 @@
-"""Commands of Collectra itself, which need no pipeline: ``collectra tasks``."""
+"""Commands of Collectra itself, which need no pipeline: ``collectra tasks``
+and ``collectra examples``."""
 
 from __future__ import annotations
 
@@ -114,6 +115,45 @@ def _show_list() -> None:
     _console().print(table)
 
 
+def _show_examples() -> None:
+    table = Table(title="Collectra recipes", title_justify="left", title_style="bold")
+    table.add_column("Recipe", style="bold", no_wrap=True)
+    table.add_column("What it shows")
+    table.add_column("Tasks")
+    table.add_column("Needs")
+    for example in registry.examples():
+        name = example.name
+        if example.package != "collectra":
+            name = f"{example.package}/{name}"
+        table.add_row(
+            Text(name),
+            Text(example.title),
+            Text("\n".join(example.tasks())),
+            Text(_needs(example.requires())),
+        )
+    _console().print(table)
+
+
+def _show_example(example: registry.Example) -> None:
+    console = _console()
+    console.print(Text(example.title, style="bold"))
+    console.print(Text(example.summary))
+    console.print()
+    facts = Table.grid(padding=(0, 2))
+    facts.add_column(style="bold", no_wrap=True)
+    facts.add_column()
+    facts.add_row("When to use it", Text(example.when_to_use))
+    facts.add_row("Tasks", Text(", ".join(example.tasks())))
+    facts.add_row("Needs", Text(_needs(example.requires())))
+    facts.add_row("Package", Text(example.package))
+    console.print(facts)
+    console.print()
+    console.print(Text(str(example.folder), style="dim"), soft_wrap=True)
+    console.print(
+        Syntax(example.pipeline_text.rstrip(), "yaml", background_color="default")
+    )
+
+
 class CollectraApp:
     """Collectra: build pipelines that read collection images.
 
@@ -137,6 +177,22 @@ class CollectraApp:
             raise cappa.Exit(Text(str(error), style="red"), code=1) from error
         _show_card(card)
 
+    @command
+    def examples(self, name: Annotated[str | None, Positional] = None) -> None:
+        """List the recipes, small complete pipelines that show how tasks are
+        used together, or show one of them with its pipeline file.
+
+        A recipe that two packages ship is named package/name.
+        """
+        if name is None:
+            _show_examples()
+            return
+        try:
+            example = registry.example(name)
+        except registry.UnknownExample as error:
+            raise cappa.Exit(Text(str(error), style="red"), code=1) from error
+        _show_example(example)
+
 
 # The commands that run without a pipeline.
-COMMANDS = frozenset({"tasks"})
+COMMANDS = frozenset({"tasks", "examples"})

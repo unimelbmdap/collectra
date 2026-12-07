@@ -1,0 +1,51 @@
+# Sort, then route: a classifier decides which kind each label is, and each
+# kind is read by its own task.
+#
+# A classifier's outputs are links: each label is linked under the class the
+# classifier chose, so a task that takes "handwritten" gets only the
+# handwritten labels, and sees each as the label image itself.
+ClassifyThenRoute:
+  type: collectra.Pipeline
+  ext: sheet
+  version: '1.0'
+  description: Read handwritten and printed labels, each with its own reader.
+
+label_finder:
+  type: collectra.ObjectDetectorSam3
+  input: specimen_sheet
+  output: label
+  prompts:
+    label: a paper label with writing on it
+
+label_type:
+  type: collectra.ImageClassifierTorchvision
+  # Trained on label crops sorted into one folder per class, with the task's
+  # train command. The outputs are the classes, in the same order.
+  model: label_type.pt
+  input: label
+  output:
+  - handwritten
+  - printed
+
+# Handwriting is harder: a stronger model, told what to expect.
+handwriting_reader:
+  type: collectra.LLM
+  model: claude-opus-5-5
+  input: handwritten
+  output: transcription
+  template: |
+    Transcribe this handwritten specimen label line by line, exactly as
+    written. Write [?] for a word you cannot read.
+
+    {handwritten}
+
+# Printed labels are easy: a cheaper model is enough.
+print_reader:
+  type: collectra.LLM
+  model: claude-haiku-5-5
+  input: printed
+  output: transcription_printed
+  template: |
+    Transcribe this printed specimen label line by line, exactly as printed.
+
+    {printed}

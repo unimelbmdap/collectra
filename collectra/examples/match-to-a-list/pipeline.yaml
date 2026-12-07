@@ -1,0 +1,32 @@
+# Match to a list: the known values are a lookup, a resource the language
+# model can search as a tool while it reads.
+#
+# A lookup finds close matches, so "Eucalyptis" or "Eucal." still finds
+# Eucalyptus. The model decides which match is right.
+MatchToAList:
+  type: collectra.Pipeline
+  ext: label
+  version: '1.0'
+  description: Read the genus from each label and match it to the known genera.
+
+# A resource is not a step of the pipeline: tasks use it by its name.
+genera_lookup:
+  type: collectra.EntityLookup
+  # One genus per line, in the pipeline's folder.
+  file: genera.txt
+  # The model reads this to know when to search the lookup.
+  description: Genus names known in the collection. Not every genus is here.
+
+genus_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: specimen_photo
+  output: genus
+  # The lookups the model may search. It may search several times.
+  tools: [genera_lookup]
+  template: |
+    Read the genus from this specimen label. Search genera_lookup for it and
+    give the genus as the lookup has it. If it is not in the lookup, give it
+    as written on the label.
+
+    {specimen_photo}

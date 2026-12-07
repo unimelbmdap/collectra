@@ -1,6 +1,6 @@
 # Plan: a Collectra MCP for building pipelines
 
-Status: agreed 2026-12-07. Phases 1 (1a–1f) and 2 done 2026-12-07; phase 3 next.
+Status: agreed 2026-12-07. Phases 1 (1a–1f), 2 and 3 done 2026-12-07; phase 4 next.
 
 ## Goal
 
@@ -246,6 +246,32 @@ as data, separate from the runnable `Pipeline`.
 ---
 
 ## Phase 3: An examples library
+
+### Done (2026-12-07)
+
+- **The eight recipes** of the table below are in `collectra/examples/`.
+  Each folder has a `pipeline.yaml` whose comments explain it, a
+  `recipe.yaml`, and any files the pipeline uses (`genera.txt`, `taxa.csv`).
+- **`recipe.yaml` holds only** `title`, `summary` and `when_to_use`. The
+  tasks a recipe uses come from its `pipeline.yaml`, and what it needs comes
+  from those tasks' cards, so neither can drift out of date.
+- **The registry.** A `collectra.examples` entry point names a module whose
+  folder holds the recipe folders. `registry.Example`, `examples()` and
+  `example(name)` find them. A name that two packages ship needs its
+  package (`other/read-a-label`).
+- **`collectra examples [NAME]`** lists the recipes, or shows one with its
+  pipeline file.
+- **`Problem.check`** names the check that found each problem (`type`,
+  `value`, `setting`, `model`, `resource`, `api_key`, `wiring`, `types`,
+  `loop`). The recipe tests allow only `model` and `api_key` warnings.
+- **Tests.** Every recipe validates with no errors and uses only registered
+  tasks. Its `pipeline.yaml` must carry comments. Writing the recipes found
+  a bug in the checks: a setting given as a mapping, such as SAM 3's
+  `prompts`, broke them. It is fixed.
+- **Not done:** sample images, and starting a pipeline from a recipe, which
+  is phase 4's `new_pipeline(..., from_example=...)`.
+
+### Spec
 
 Yes, the MCP should have examples, at two levels:
 

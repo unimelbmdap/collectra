@@ -1,0 +1,3 @@
+title: Match to a catalogue record
+summary: The catalogue is a spreadsheet lookup with an id column, and the language model answers with the id (such as an IRN) of the record that matches what it read.
+when_to_use: The result should link to an existing record in the collection's database, such as a taxon or a collector's party record, exported as a spreadsheet.

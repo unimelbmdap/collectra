@@ -1,0 +1,9 @@
+Other:
+  type: collectra.Pipeline
+  ext: other
+  version: '1.0'
+
+reader:
+  type: tests.unit.registry_plugin.ShoutText
+  input: text
+  output: loud_text

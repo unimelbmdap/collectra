@@ -1,0 +1,3 @@
+title: Read a label, as another package does it
+summary: The same recipe name as one of Collectra's, from another package.
+when_to_use: To test that two packages can ship a recipe of the same name.

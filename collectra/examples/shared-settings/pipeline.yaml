@@ -1,0 +1,36 @@
+# Shared settings: an entry with no type is a value. A setting that gives
+# that value's name, such as "model: llm", gets the value itself.
+#
+# Change llm here and both readers use the new model.
+SharedSettings:
+  type: collectra.Pipeline
+  ext: label
+  version: '1.0'
+  description: Two readers that share one model and one system prompt.
+
+llm: claude-sonnet-5-5
+system_prompt: |
+  You read museum specimen labels. Give what is written, exactly as it is
+  written, and never guess.
+
+collector_reader:
+  type: collectra.LLM
+  model: llm
+  system: system_prompt
+  input: specimen_photo
+  output: collector
+  template: |
+    Give the collector's name on this label, or nothing if there is none.
+
+    {specimen_photo}
+
+locality_reader:
+  type: collectra.LLM
+  model: llm
+  system: system_prompt
+  input: specimen_photo
+  output: locality
+  template: |
+    Give the locality on this label, or nothing if there is none.
+
+    {specimen_photo}

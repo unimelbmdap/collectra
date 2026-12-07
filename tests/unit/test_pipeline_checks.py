@@ -263,3 +263,47 @@ def test_keys_that_cannot_be_read_are_not_there(monkeypatch, definition):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("- not a mapping\n")
     assert "ANTHROPIC_API_KEY" in messages(definition, "label_reader")
+
+
+def test_a_problem_names_the_check_that_found_it(folder, definition, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    definition.update_task("label_type", input="lable", settings={"colour": "red"})
+    (folder / "label_detector.pt").unlink()
+    found = {(p.entry, p.check) for p in problems(definition)}
+    assert found == {
+        ("label_detector", "model"),
+        ("label_type", "setting"),
+        ("label_type", "wiring"),
+        ("label_reader", "api_key"),
+    }
+
+
+@pytest.mark.parametrize(
+    "body, check",
+    [
+        ("x:\n  type: collectra.Nope\n  input: page\n", "type"),
+        (
+            "x:\n  type: collectra.ConcatenateText\n  input: page\n  output: y\n"
+            "  separator: [not, text]\n",
+            "value",
+        ),
+        (
+            "a:\n  type: collectra.ConcatenateText\n  input: p\n  output: q\n"
+            "b:\n  type: collectra.ConcatenateText\n  input: q\n  output: p\n",
+            "loop",
+        ),
+    ],
+)
+def test_the_checks_by_name(tmp_path, body, check):
+    assert check in {p.check for p in problems(write(tmp_path, body))}
+
+
+def test_a_type_mismatch_and_a_tool_have_their_own_checks(definition):
+    definition.add_task(
+        "joiner", "collectra.ConcatenateText", input="label", output="x"
+    )
+    assert {p.check for p in problems(definition, "joiner")} == {"types"}
+    text = definition.text.replace("tools: [genera_lookup]", "tools: [nothing]")
+    definition.path.write_text(text)
+    found = problems(PipelineDefinition.load(definition.folder), "label_reader")
+    assert [p.check for p in found] == ["resource"]

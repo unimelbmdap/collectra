@@ -9,18 +9,38 @@ The entry point's name is what a pipeline file writes as the task's ``type``,
 and its value is where the class is. Collectra registers its own tasks the same
 way, so tasks from every package are listed and loaded alike. Listing reads
 only the packages' metadata: no task module is imported until one is loaded.
+
+Recipes (small, complete, commented pipelines that show how tasks are used
+together) are found the same way. The entry point names a module whose folder
+holds one folder per recipe, each with a ``pipeline.yaml`` and a
+``recipe.yaml``::
+
+    [project.entry-points."collectra.examples"]
+    "mypackage" = "mypackage.examples"
 """
 
 from __future__ import annotations
 
 import re
+import warnings
 from importlib.metadata import EntryPoint, entry_points
+from importlib.resources import files
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ValidationError
 
 __all__ = [
+    "EXAMPLE_GROUP",
+    "Example",
+    "ExampleError",
     "RESOURCE_GROUP",
     "TASK_GROUP",
     "TaskUnavailable",
+    "UnknownExample",
     "UnknownTask",
+    "example",
+    "examples",
     "load_resource",
     "load_task",
     "resolve_task",
@@ -31,6 +51,8 @@ __all__ = [
 
 TASK_GROUP = "collectra.tasks"
 RESOURCE_GROUP = "collectra.resources"
+EXAMPLE_GROUP = "collectra.examples"
+RECIPE_FILE = "recipe.yaml"
 
 
 class UnknownTask(KeyError):
@@ -119,3 +141,121 @@ def task_package(name: str) -> str:
     if entry.dist is None:
         return ""
     return re.sub(r"[-_.]+", "-", entry.dist.name).lower()
+
+
+# --- recipes ------------------------------------------------------------------------
+
+
+class UnknownExample(KeyError):
+    """No installed package ships a recipe by that name."""
+
+    def __str__(self) -> str:
+        return str(self.args[0])
+
+
+class ExampleError(ValueError):
+    """A recipe's ``recipe.yaml`` cannot be read."""
+
+
+class Example(BaseModel):
+    """A recipe: a small, complete pipeline that shows how tasks are used
+    together, with comments that explain it.
+
+    Attributes:
+        name: The recipe's folder name, such as ``find-then-read``.
+        package: The name of the entry point that ships it: ``collectra`` for
+            Collectra's own.
+        folder: The folder holding its ``pipeline.yaml`` and any files the
+            pipeline uses, such as a lookup's list.
+        title: A few words.
+        summary: What the pipeline does, in a sentence or two.
+        when_to_use: The kind of request it answers, in a curator's words.
+    """
+
+    name: str
+    package: str
+    folder: Path
+    title: str
+    summary: str
+    when_to_use: str
+
+    @property
+    def pipeline_text(self) -> str:
+        """The recipe's ``pipeline.yaml``, comments and all."""
+        return (self.folder / "pipeline.yaml").read_text(encoding="utf-8")
+
+    def tasks(self) -> list[str]:
+        """The types of the tasks the recipe uses, in the order of its file."""
+        from collectra.pipelines.definition import PipelineDefinition
+
+        definition = PipelineDefinition.load(self.folder)
+        types = [definition.entry(task)["type"] for task in definition.tasks()]
+        return list(dict.fromkeys(types))
+
+    def requires(self) -> list:
+        """What its tasks need before it can run (``Requirement``): each kind
+        of need once (each package to install once), as the first task that
+        needs it describes it. A task that is not installed is left out."""
+        from collectra.cards import task_summary
+
+        needs: dict = {}
+        for task in self.tasks():
+            try:
+                summary = task_summary(task)
+            except (UnknownTask, TaskUnavailable):
+                continue  # not installed here: its card cannot say
+            for requirement in summary.requires:
+                needs.setdefault(requirement.label, requirement)
+        return list(needs.values())
+
+
+def _recipes(entry: EntryPoint) -> list[Example]:
+    try:
+        root = Path(str(files(entry.value)))
+    except ModuleNotFoundError as error:
+        warnings.warn(
+            f"The recipes of {entry.name!r} cannot be found: {error.name!r} is "
+            "not installed.",
+            stacklevel=3,
+        )
+        return []
+    found = []
+    for folder in sorted(root.iterdir()):
+        recipe = folder / RECIPE_FILE
+        if not recipe.is_file():
+            continue
+        try:
+            about = yaml.safe_load(recipe.read_text(encoding="utf-8")) or {}
+            found.append(
+                Example(name=folder.name, package=entry.name, folder=folder, **about)
+            )
+        except (yaml.YAMLError, TypeError, ValidationError) as error:
+            raise ExampleError(f"{recipe} is not a recipe: {error}") from error
+    return found
+
+
+def examples() -> list[Example]:
+    """Every installed recipe, in name order (then package order)."""
+    found = [
+        example for entry in _entry_points(EXAMPLE_GROUP) for example in _recipes(entry)
+    ]
+    return sorted(found, key=lambda example: (example.name, example.package))
+
+
+def example(name: str) -> Example:
+    """The recipe called ``name``, or ``package/name`` where two packages
+    ship a recipe of the same name."""
+    package, _, short = name.rpartition("/")
+    matches = [
+        found
+        for found in examples()
+        if found.name == short and package in ("", found.package)
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        names = ", ".join(f"{found.package}/{found.name}" for found in matches)
+        raise UnknownExample(
+            f"More than one example is called {name!r}: {names}. Give one of those."
+        )
+    raise UnknownExample(f"No example called {name!r} is installed.")

@@ -156,6 +156,9 @@ utils = "utils.main:app"
 [project.entry-points."collectra.resources"]
 "collectra.EntityLookup" = "collectra.resources.entity_lookup:EntityLookup"
 
+[project.entry-points."collectra.examples"]
+"collectra" = "collectra.examples"
+
 [tool.poetry]
 packages = [
     { include = "collectra" },

@@ -1,0 +1,39 @@
+# Find, then read: a detector crops the label out of the sheet, and the
+# language model reads only the crop.
+#
+# The detector needs a model trained on this collection's images, with the
+# labels marked. Until there is one, the pipeline says so when it is checked.
+FindThenRead:
+  type: collectra.Pipeline
+  ext: sheet
+  version: '1.0'
+  description: Find the label on each herbarium sheet and read it.
+
+label_detector:
+  type: collectra.ObjectDetectorRFDETR
+  # The trained model file, in the pipeline's folder. Train it with the
+  # task's train command once some sheets have their labels marked.
+  model: label_detector.pt
+  input: specimen_sheet
+  # One output per kind of region the model was trained to find. Each found
+  # region becomes an image crop with that name.
+  output:
+  - label
+  - barcode
+  # Turn label crops the right way up before they are read.
+  orient:
+  - label
+
+label_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  # The reader takes the crops the detector made: it runs once per label.
+  input: label
+  output:
+  - collector
+  - date
+  template: |
+    Read this specimen label. Give the collector's name and the date of
+    collection exactly as written, or leave a field empty if it is not there.
+
+    {label}

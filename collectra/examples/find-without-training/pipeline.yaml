@@ -1,0 +1,36 @@
+# Find regions with no training: SAM 3 is given a short description of each
+# kind of region and finds them on the image.
+#
+# It runs on the machine, so it is free, but it is much faster with a GPU.
+# If it finds the wrong things, the descriptions are the first thing to
+# change; when there are enough corrected results, a trained detector (see
+# the find-then-read recipe) is usually more accurate.
+FindWithoutTraining:
+  type: collectra.Pipeline
+  ext: sheet
+  version: '1.0'
+  description: Find the label on each sheet without a trained model, and read it.
+
+label_finder:
+  type: collectra.ObjectDetectorSam3
+  input: specimen_sheet
+  output:
+  - label
+  - ruler
+  # What each output looks like, in words.
+  prompts:
+    label: a paper label with writing on it
+    ruler: a ruler or scale bar
+
+label_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: label
+  output:
+  - collector
+  - date
+  template: |
+    Read this specimen label. Give the collector's name and the date of
+    collection exactly as written, or leave a field empty if it is not there.
+
+    {label}
