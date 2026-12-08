@@ -16,6 +16,7 @@ from typing import Annotated, Any, ClassVar
 from cappa import Arg
 from pydantic import Field, PrivateAttr, field_validator, model_validator
 
+from collectra.cli import command
 from collectra.types.images import Image, ImageCrop, Orientation
 from collectra.utils import threading_locked
 
@@ -116,6 +117,9 @@ class ObjectDetector(Task):
 
     # Crops oriented in one pass of the orientation model.
     ORIENT_BATCH: ClassVar[int] = 16
+    # The confidence a detector runs at to be evaluated: low, so average
+    # precision sees nearly every box it could find, as COCO's does.
+    EVALUATION_THRESHOLD: ClassVar[float] = 0.001
 
     category = TaskCategory.FIND_REGIONS
     requires = (
@@ -252,6 +256,164 @@ class ObjectDetector(Task):
             if platform.system() == "Darwin"
             else "cuda" if torch.cuda.is_available() else "cpu"
         )
+
+    # --- evaluating against pages marked by hand ---------------------------------------
+
+    @command
+    def evaluate(
+        self,
+        inputs: Annotated[
+            list[str],
+            Arg(
+                help="Results folders, or folders of them, whose regions were marked by hand."
+            ),
+        ],
+        partition: Annotated[
+            str,
+            Arg(
+                help="Only the pages of this partition, such as validation or test. Omit for all pages."
+            ),
+        ] = "",
+        threshold: Threshold = None,
+        model: Annotated[
+            str,
+            Arg(help="Model checkpoint to evaluate. Omit to use the task's model."),
+        ] = "",
+        output: Annotated[
+            Path | None,
+            Arg(help="Save the metrics to this CSV file."),
+        ] = None,
+    ):
+        """Score this detector against pages whose regions were marked by hand:
+        mAP50, mAP50-95, precision, recall and F1, overall and for each class.
+
+        The detector runs on each page's input image with a very low threshold,
+        so that average precision sees every box it could find. Precision and
+        recall count only the boxes at the task's threshold (or --threshold),
+        as a run keeps them. Every object detector is scored the same way.
+        """
+        from rich.console import Console
+        from rich.markup import escape
+
+        from collectra.evaluator.detection import Box, detection_metrics
+        from collectra.types.base import ArtefactNode
+        from collectra.utils import change_dir
+
+        from ..machine_learning.training import (
+            _file_partition,
+            _pipeline_for,
+            _training_files,
+        )
+
+        pipeline = _pipeline_for(self)
+        nodes = pipeline.node_manager
+        task_node = nodes.resolve_node(self.name)
+        sources = nodes.get_parents_artefact(task_node)
+        outputs = nodes.get_children_artefact(task_node)
+        classes = [node.name for node in outputs]
+        files = sorted(
+            {
+                page.resolve()
+                for value in inputs
+                for page in (
+                    [Path(value)]
+                    if Path(value).suffix == f".{pipeline.ext}"
+                    else _training_files(self, [value])
+                )
+                if page.is_dir()
+            }
+        )
+        if partition:
+            files = [file for file in files if _file_partition(file) == partition]
+        if not files:
+            where = f" in partition {partition!r}" if partition else ""
+            raise ValueError(f"No pages{where} found in: {', '.join(inputs)}")
+        if model:
+            self.model = model
+
+        def box(page: Path, crop: ImageCrop) -> Box:
+            # In the coordinates of the file, so crops of crops compare too.
+            half_width, half_height = crop.width_relative / 2, crop.height_relative / 2
+            return Box(
+                page=f"{page.name}/{crop.data}",
+                label=crop.name,
+                x1=crop.x_center - half_width,
+                y1=crop.y_center - half_height,
+                x2=crop.x_center + half_width,
+                y2=crop.y_center + half_height,
+                confidence=crop.confidence,
+            )
+
+        gold, found = [], []
+        kept_threshold = self.threshold
+        self.threshold = self.EVALUATION_THRESHOLD
+        self.clear_prefetch()
+        missing = []  # pages without the task's input, so nothing to run on
+        try:
+            # As when running: the model's path is relative to the pipeline's folder.
+            with change_dir(pipeline.path):
+                self._init_model()
+            for file in files:
+                images = [
+                    image
+                    for image in ArtefactNode.batch_process(file, sources)
+                    if isinstance(image, Image)
+                ]
+                if not images:
+                    missing.append(file)
+                    continue
+                gold += [
+                    box(file, crop)
+                    for crop in ArtefactNode.batch_process(file, outputs)
+                    if isinstance(crop, ImageCrop) and crop.name in classes
+                ]
+                for image in images:
+                    with change_dir(pipeline.path):
+                        crops = self.run(image)
+                    found += [box(file, c) for c in crops if c.name in classes]
+        finally:
+            self.threshold = kept_threshold
+        inputs_named = " or ".join(node.name for node in sources)
+        if len(missing) == len(files):
+            raise ValueError(
+                f"None of the {len(files)} pages has {inputs_named}, the input of "
+                f"{self.name}, so there is nothing to evaluate it on"
+            )
+        files = [file for file in files if file not in missing]
+        report = detection_metrics(
+            gold,
+            found,
+            threshold=kept_threshold if threshold is None else threshold,
+            classes=classes,
+        )
+        report.pages = len(files)
+        report.title = f"{pipeline.name} · {self.name} on {len(files)} pages" + (
+            f" ({partition})" if partition else ""
+        )
+        console = Console()
+        if missing:
+            console.print(
+                f"[yellow]![/yellow] Left out {len(missing)} "
+                f"page{'s' if len(missing) > 1 else ''} without "
+                f"[bold]{escape(inputs_named)}[/bold], the input of {escape(self.name)}: "
+                + ", ".join(escape(file.name) for file in missing[:5])
+                + (" …" if len(missing) > 5 else ""),
+                soft_wrap=True,
+            )
+        console.print(report.table())
+        console.print(
+            f"[green]✓[/green] mAP50 [bold]{report.map50:.3f}[/bold] · "
+            f"mAP50-95 [bold]{report.map50_95:.3f}[/bold] · "
+            f"precision {report.precision:.3f} · recall {report.recall:.3f} "
+            f"at threshold {report.threshold:g}",
+            soft_wrap=True,
+        )
+        if output is not None:
+            report.save_csv(output)
+            console.print(
+                f"[green]✓[/green] Saved to {escape(str(output))}", soft_wrap=True
+            )
+        return report
 
     # --- predicting many images at once ---------------------------------------------
 

@@ -8,6 +8,7 @@ import sys
 import cappa
 import collectra
 import pytest
+from pydantic import BaseModel
 
 from collectra.cli import Positional, command, group, invoke
 from collectra.main import find_pipeline
@@ -634,3 +635,38 @@ def test_a_positional_marker_keeps_an_optional_argument_positional():
     invoke(App(), ["greet", "Ada"], name="collectra")
     invoke(App(), ["greet", "Ada", "hello"], name="collectra")
     assert calls == [("Ada", None), ("Ada", "hello")]
+
+
+def test_an_option_left_to_the_task_shows_the_tasks_setting_as_its_default(capsys):
+    """An option that defaults to the task's own setting shows that setting."""
+
+    class Task(BaseModel):
+        threshold: float = 0.4
+        model: str = "models/{best}.pt"
+        epochs: int | None = None
+        network: object = object()  # a loaded model: not shown
+        project: Path = Path("runs")
+
+        @property
+        def batch(self) -> int:
+            raise AssertionError("properties are never read for help")
+
+        @command
+        def evaluate(
+            self,
+            threshold: Annotated[
+                float | None, cappa.Arg(help="Omit to use the task's setting.")
+            ] = None,
+            model: str = "",
+            epochs: int | None = None,
+            batch: int | None = None,
+            network: str = "",
+            project: Path | None = None,
+        ):
+            """Evaluate."""
+
+    printed = help_for(Task(), ["evaluate", "--help"], capsys)
+    assert "(Default: 0.4)" in printed
+    assert "(Default: models/{best}.pt)" in printed
+    assert "(Default: runs)" in printed
+    assert printed.count("Default:") == 3

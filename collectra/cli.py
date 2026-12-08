@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from pathlib import Path
 from dataclasses import field, fields, make_dataclass, replace
 from typing import (
     Annotated,
@@ -120,6 +121,22 @@ def _cli_members(obj: Any):
             yield cli_name.replace("_", "-"), kind, member
 
 
+def _owners_setting(func: Callable[..., Any], parameter: inspect.Parameter):
+    """For an option left empty to mean "the task's setting", that setting: the
+    value of the field of the same name on the object the command belongs to,
+    for help to show as the default. Only fields are read, never properties,
+    which can load models."""
+    if parameter.default not in (None, ""):
+        return None
+    owner = getattr(func, "__self__", None)
+    if parameter.name not in getattr(type(owner), "model_fields", {}):
+        return None
+    value = getattr(owner, parameter.name)
+    if isinstance(value, Path):
+        value = str(value)
+    return value if isinstance(value, (int, float, str)) and value != "" else None
+
+
 def _callable_schema(name: str, func: Callable[..., Any]) -> type:
     signature = inspect.signature(func)
     hints = get_type_hints(func, include_extras=True)
@@ -155,6 +172,20 @@ def _callable_schema(name: str, func: Callable[..., Any]) -> type:
                 long = f"--{cli_name}/--no-{cli_name}"
             else:
                 long = True
+            setting = _owners_setting(func, parameter)
+            if setting is not None:
+                # cappa reads show_default as a format string.
+                shown = str(setting).replace("{", "{{").replace("}", "}}")
+                metadata = [
+                    (
+                        replace(item, show_default=shown)
+                        if isinstance(item, cappa.Arg)
+                        else item
+                    )
+                    for item in metadata
+                ]
+                if not any(isinstance(item, cappa.Arg) for item in metadata):
+                    metadata.append(cappa.Arg(show_default=shown))
             if any(isinstance(item, cappa.Arg) for item in metadata):
                 metadata = [
                     (
