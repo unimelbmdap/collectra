@@ -1,0 +1,3 @@
+title: Settings shared by several tasks
+summary: The model and the system prompt are written once at the top of the file and used by name in each task, so changing them changes every task.
+when_to_use: Several tasks should use the same model or the same instructions, and changing it should be one edit.

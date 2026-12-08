@@ -11,6 +11,15 @@ configured name, not the class name:
     collectra --pipeline pipeline.yaml task detect_lines --help
     collectra --pipeline pipeline.yaml task detect_lines run --help
 
+A task runs once for each artefact of its input, or once for each combination
+of the artefacts of its inputs that belong together (an artefact made from
+another goes with it). Write ``+`` after an input's name to give the task all
+the artefacts of that input at once instead, as one list: ``input: [genus+,
+age+]`` runs the task once per page with every genus and every age on it. A
+list holds the artefacts that belong with the rest of the run, and may be empty.
+Only tasks that can take a list accept the mark, such as :doc:`llm`; any other
+task says so when the pipeline loads.
+
 .. toctree::
    :maxdepth: 2
 
@@ -23,6 +32,14 @@ configured name, not the class name:
    canonicalisation
    image_orientation
    text
+
+All tasks
+---------
+
+Every task installed with Collectra, and with any other package that adds
+tasks. Each task's page has its settings.
+
+.. collectra-tasks::
 
 Command overview
 ----------------
@@ -64,8 +81,6 @@ Command overview
    * - LLM
      - ``run``
    * - LLMCanonicaliser
-     - ``run``
-   * - IRNResolver
      - ``run``
    * - ImageOrienter
      - ``run``

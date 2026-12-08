@@ -7,13 +7,13 @@ Classes:
     Task: Base class for all workflow tasks
 """
 
-__all__ = ["Task", "TaskNode"]
+__all__ = ["MANY", "Many", "Task", "TaskNode", "flatten_entry", "split_input"]
 
 import inspect
 import re
 from itertools import product
 from pathlib import Path
-from typing import Annotated, Any, Generic
+from typing import Annotated, Any, ClassVar, Generic
 
 from cappa import Arg
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -27,6 +27,40 @@ from collectra.commons import (
     TaskContext,
 )
 from collectra.cli import command, split_docstring
+from collectra.tasks.metadata import Requirement, TaskCategory
+
+MANY = "+"
+"""Written after an input's name (``genus+``), it gives the task all the
+artefacts of that input at once, as one ``Many``, rather than one at a time."""
+
+
+def split_input(spec: str) -> tuple[str, bool]:
+    """An input as written in a pipeline file: its name, and whether it is many."""
+    spec = spec.strip()
+    if spec.endswith(MANY):
+        return spec[: -len(MANY)].strip(), True
+    return spec, False
+
+
+class Many(list):
+    """All the artefacts of one many input (``name+``), given to a task as one
+    argument. It is a list that knows the input's name, even when empty."""
+
+    def __init__(self, name: str, items=()):
+        super().__init__(items)
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"Many({self.name!r}, {list(self)!r})"
+
+
+def flatten_entry(entry: list) -> list:
+    """The artefacts of an entry, with those of each ``Many`` in place."""
+    return [
+        item
+        for argument in entry
+        for item in (argument if isinstance(argument, Many) else [argument])
+    ]
 
 
 class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
@@ -51,11 +85,39 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
         protected_namespaces=(),
     )
 
+    # Whether ``run`` can take a ``Many`` (an input written ``name+``).
+    accepts_many: ClassVar[bool] = False
+
+    # What the task's card says about it (see ``collectra.cards``): the kind of
+    # job it does, what it needs before it can run, and a minimal pipeline
+    # entry for it, in YAML. Each task class sets its own.
+    category: ClassVar[TaskCategory] = TaskCategory.OTHER
+    requires: ClassVar[tuple[Requirement, ...]] = ()
+    example: ClassVar[str] = ""
+
     name: str
-    collective: bool = False
-    fusion: bool = False
-    batch_size: int = Field(default=1, ge=1)
-    description: str = ""
+    collective: bool = Field(
+        default=False,
+        description="Run once on every input artefact of a page together, "
+        "rather than once for each.",
+    )
+    fusion: bool = Field(
+        default=False,
+        description="For a multi-view image (several RGB views stacked as "
+        "channels), combine the views after each is looked at, for task types "
+        "that support it.",
+    )
+    batch_size: int = Field(
+        default=1,
+        ge=1,
+        description="How many inputs to work on at once, across pages, when "
+        "the pipeline runs on many files. 1 works on one at a time.",
+    )
+    description: str = Field(
+        default="",
+        description="What the task does, in a sentence, shown in --help and "
+        "the GUI. Empty uses the first line of the task type's description.",
+    )
     # Runtime wiring, set by the pipeline: neither validated, printed nor dumped.
     pipeline: Any = Field(default=None, exclude=True, repr=False)
     context: TaskContext = Field(default_factory=TaskContext, exclude=True, repr=False)
@@ -95,19 +157,35 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
     __hash__ = object.__hash__
 
     @property
+    def input_specs(self) -> list[str]:
+        """The inputs as written in the pipeline file, marks included."""
+        if not hasattr(self, "input"):
+            return []
+        return [self.input] if isinstance(self.input, str) else list(self.input)
+
+    @property
+    def input_names(self) -> list[str]:
+        """The names of the input artefact nodes, without marks."""
+        return [split_input(spec)[0] for spec in self.input_specs]
+
+    @property
+    def many_inputs(self) -> set[str]:
+        """The inputs written ``name+``, which the task takes all at once."""
+        return {name for name, many in map(split_input, self.input_specs) if many}
+
+    @property
     def input_dict(self) -> dict[str, list]:
-        input_dict = dict()
-        if hasattr(self, "input"):
-            if not isinstance(self.input, list):
-                input_list = [self.input]
-            else:
-                input_list = self.input.copy()
-            input_dict = {k: [] for k in input_list}
-        return input_dict
+        return {name: [] for name in self.input_names}
 
     def prepare_inputs(self, parents: list) -> list:
+        """The arguments of each ``run`` call, from the input nodes ``parents``.
+
+        The task runs once for each combination of the artefacts of its inputs
+        that belong together (an artefact made from another goes with it). A
+        many input (``name+``) adds one ``Many`` to each call, with those of its
+        artefacts that belong with the rest of the call, or none.
+        """
         input_dict = self.input_dict
-        input_keys = list(input_dict.keys())
         for parent in parents:
             if parent.name in input_dict:
                 input_dict[parent.name].extend(parent.items.values())
@@ -118,37 +196,39 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
             ]
             return [collective_entries] if collective_entries else []
 
-        # Filter out empty inputs (READY but no items)
-        non_empty_dict = {k: v for k, v in input_dict.items() if v}
-        if not non_empty_dict:
+        many = self.many_inputs
+        # Inputs that are empty (READY but no items) are left out of the calls.
+        single = {k: v for k, v in input_dict.items() if v and k not in many}
+        if not single and not any(input_dict[k] for k in many):
             return []
-        non_empty_keys = list(non_empty_dict.keys())
-        value_lists = list(non_empty_dict.values())
-        entries = [list(combination) for combination in list(product(*value_lists))]
 
-        entries_to_remove = []
-        for entry_id, entry in enumerate(entries):
-            entry_items_by_key = {f"{item.name}": item for item in entry}
-            is_valid = True
-            for item in entry:
-                for parent_id in item.parents:
-                    parent_key = re.sub("-.*", "", parent_id)
-                    if (
-                        parent_key in non_empty_keys
-                    ):  # Only validate against non-empty inputs
-                        if (
-                            parent_key not in entry_items_by_key
-                            or entry_items_by_key[parent_key].id != parent_id
-                        ):
-                            is_valid = False
-                            break
-            if not is_valid:
-                entries_to_remove.append(entry_id)
-
-        entries = [
-            entry for id, entry in enumerate(entries) if id not in entries_to_remove
-        ]
+        entries = []
+        for combination in product(*single.values()):
+            chosen = dict(zip(single, combination))
+            if not all(self._belongs(item, chosen) for item in combination):
+                continue
+            entries.append(
+                [
+                    (
+                        Many(k, [i for i in input_dict[k] if self._belongs(i, chosen)])
+                        if k in many
+                        else chosen[k]
+                    )
+                    for k in input_dict
+                    if k in many or k in chosen
+                ]
+            )
         return entries
+
+    @staticmethod
+    def _belongs(item, chosen: dict) -> bool:
+        """Whether ``item`` was made from no other artefact of the call than
+        those ``chosen`` for it (input name to artefact)."""
+        for parent_id in item.parents:
+            parent_key = re.sub("-.*", "", parent_id)
+            if parent_key in chosen and chosen[parent_key].id != parent_id:
+                return False
+        return True
 
     def run(self, *args) -> T | None:
         """Run the task execution logic.

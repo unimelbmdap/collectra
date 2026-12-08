@@ -14,6 +14,12 @@ Install its optional dependencies with ``pip install "collectra[yolo]"``.
       input: image
       output: [Pollen, Spore]
 
+Settings
+--------
+
+.. collectra-task:: collectra.ImageClassifierYOLO
+   :no-description:
+
 Commands
 --------
 

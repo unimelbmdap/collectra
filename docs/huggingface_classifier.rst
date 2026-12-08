@@ -22,6 +22,12 @@ Train from annotated Collectra data directories::
         --model google/vit-base-patch16-224-in21k --validation validation \
         --epochs 20 --batch 16 --output ./classifier-training
 
+Settings
+--------
+
+.. collectra-task:: collectra.ImageClassifierHuggingFace
+   :no-description:
+
 Commands
 --------
 

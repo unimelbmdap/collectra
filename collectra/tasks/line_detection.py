@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 import numpy as np
+from pydantic import Field
 
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import TaskCategory
 from collectra.types.images import Image, ImageCrop, Orientation
 
 __all__ = ["LineDetectorRLSA"]
+
+
+def _fraction(default: float, description: str):
+    """A setting that is a fraction of the image's size, from 0 to 1."""
+    return Field(default=default, ge=0, le=1, description=description)
 
 
 class LineDetectorRLSA(Task):
@@ -18,61 +24,81 @@ class LineDetectorRLSA(Task):
     The detector is deterministic and does not load a machine-learning model.
     All size parameters are relative to the input dimensions so that the same
     configuration works across scan resolutions.
+
+    Each line becomes an ImageCrop of the output, top to bottom. It suits
+    clean printed or typed text; for handwriting, use a model.
     """
 
-    def __init__(
-        self,
-        name: str,
-        deskew: bool = True,
-        max_skew_degrees: float = 5.0,
-        adaptive_block_fraction: float = 0.03,
-        adaptive_constant: float = 15.0,
-        rule_length_fraction: float = 0.35,
-        smear_width_fraction: float = 0.015,
-        smear_height_fraction: float = 0.003,
-        smooth_height_fraction: float = 0.002,
-        min_ink_fraction: float = 0.002,
-        min_component_area_fraction: float = 0.000002,
-        min_line_height_fraction: float = 0.003,
-        max_line_gap_fraction: float = 0.004,
-        padding_fraction: float = 0.003,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(name, **kwargs)
-        self.deskew = deskew
-        self.max_skew_degrees = max_skew_degrees
-        self.adaptive_block_fraction = adaptive_block_fraction
-        self.adaptive_constant = adaptive_constant
-        self.rule_length_fraction = rule_length_fraction
-        self.smear_width_fraction = smear_width_fraction
-        self.smear_height_fraction = smear_height_fraction
-        self.smooth_height_fraction = smooth_height_fraction
-        self.min_ink_fraction = min_ink_fraction
-        self.min_component_area_fraction = min_component_area_fraction
-        self.min_line_height_fraction = min_line_height_fraction
-        self.max_line_gap_fraction = max_line_gap_fraction
-        self.padding_fraction = padding_fraction
-        self._validate_parameters()
+    category = TaskCategory.FIND_REGIONS
+    example = """\
+line_finder:
+  type: collectra.LineDetectorRLSA
+  input: page
+  output: line
+"""
 
-    def _validate_parameters(self) -> None:
-        fractions = (
-            "adaptive_block_fraction",
-            "rule_length_fraction",
-            "smear_width_fraction",
-            "smear_height_fraction",
-            "smooth_height_fraction",
-            "min_ink_fraction",
-            "min_component_area_fraction",
-            "min_line_height_fraction",
-            "max_line_gap_fraction",
-            "padding_fraction",
-        )
-        for name in fractions:
-            value = getattr(self, name)
-            if not 0 <= value <= 1:
-                raise ValueError(f"{name} must be between 0 and 1, got {value}")
-        if not 0 <= self.max_skew_degrees <= 45:
-            raise ValueError("max_skew_degrees must be between 0 and 45")
+    deskew: bool = Field(
+        default=True,
+        description="Straighten a slightly tilted page before finding lines.",
+    )
+    max_skew_degrees: float = Field(
+        default=5.0,
+        ge=0,
+        le=45,
+        description="The most a page is straightened, in degrees; a page that "
+        "seems more tilted than this is left as it is.",
+    )
+    adaptive_block_fraction: float = _fraction(
+        0.03,
+        "The size of the neighbourhood, as a fraction of the image's shorter "
+        "side, over which ink is told from paper.",
+    )
+    adaptive_constant: float = Field(
+        default=15.0,
+        description="How much darker than its neighbourhood a pixel must be to "
+        "count as ink. Raise it to ignore faint marks.",
+    )
+    rule_length_fraction: float = _fraction(
+        0.35,
+        "Horizontal rules at least this fraction of the image's width are "
+        "removed before lines are found.",
+    )
+    smear_width_fraction: float = _fraction(
+        0.015,
+        "How far ink is smeared sideways, as a fraction of the width, to join "
+        "the letters and words of a line.",
+    )
+    smear_height_fraction: float = _fraction(
+        0.003,
+        "How far ink is smeared up and down, as a fraction of the height.",
+    )
+    smooth_height_fraction: float = _fraction(
+        0.002,
+        "How much the row-by-row count of ink is smoothed, as a fraction of "
+        "the height.",
+    )
+    min_ink_fraction: float = _fraction(
+        0.002,
+        "The fraction of a row's width that must be ink for the row to be part "
+        "of a line.",
+    )
+    min_component_area_fraction: float = _fraction(
+        0.000002,
+        "Specks of ink smaller than this fraction of the image's area are "
+        "ignored as noise.",
+    )
+    min_line_height_fraction: float = _fraction(
+        0.003,
+        "Lines shorter than this fraction of the height are dropped.",
+    )
+    max_line_gap_fraction: float = _fraction(
+        0.004,
+        "Two lines closer than this fraction of the height are joined into one.",
+    )
+    padding_fraction: float = _fraction(
+        0.003,
+        "Space added above and below each line, as a fraction of the height.",
+    )
 
     def input_type(self) -> type:
         return Image

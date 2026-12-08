@@ -15,7 +15,7 @@ function serializeArrangement(panels, focused, labelOf, {layout = [], sizes = {}
         let active = 0;
         for (const tab of panel.tabs) {
             let saved = null;
-            if (tab.kind === 'dag' || tab.kind === 'table') {
+            if (tab.kind === 'dag' || tab.kind === 'table' || tab.kind === 'chat') {
                 saved = {kind: tab.kind};
             } else if (tab.kind === 'node') {
                 const group = tab.groupKey || (tab.nodeId ? labelOf(tab.nodeId) : null);
@@ -99,6 +99,10 @@ function restorePanelTabs(panel, spec, {makeId, instancesFor, labelFor}) {
             if (seen.has('table')) return;
             seen.add('table');
             tab = new TabType({id: makeId(), nodeId: null, label: 'Table', kind: 'table'});
+        } else if (saved.kind === 'chat') {
+            if (seen.has('chat')) return;
+            seen.add('chat');
+            tab = new TabType({id: makeId(), nodeId: null, label: 'Chat', kind: 'chat'});
         } else if (saved.kind === 'node' && saved.group) {
             if (seen.has(saved.group)) return;
             seen.add(saved.group);

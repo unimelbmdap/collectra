@@ -1,0 +1,33 @@
+# The smallest useful pipeline: one language model reads the whole image.
+#
+# Each image given to the pipeline is its input, here called specimen_photo.
+# Every name a task gives in "output" becomes a field of the results, one
+# text each, so this pipeline gives three fields for every photo.
+ReadALabel:
+  type: collectra.Pipeline
+  ext: label
+  version: '1.0'
+  description: Read the collector, date and locality from photos of specimen labels.
+
+label_reader:
+  type: collectra.LLM
+  # Any provider works: anthropic:..., openai:..., google:..., or a local
+  # model with ollama:<name>, which needs no API key and costs nothing.
+  model: claude-sonnet-5-5
+  input: specimen_photo
+  # With several outputs the model answers one field per output, so the
+  # template is where each field is described.
+  output:
+  - collector
+  - date
+  - locality
+  template: |
+    Read this specimen label.
+
+    collector: the collector's name, exactly as written.
+    date: the date of collection, exactly as written.
+    locality: where the specimen was collected, exactly as written.
+
+    Leave a field empty if it is not on the label.
+
+    {specimen_photo}

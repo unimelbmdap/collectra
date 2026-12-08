@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Annotated, TYPE_CHECKING, Any
+from typing import Annotated, TYPE_CHECKING
 
 from pydantic import Field
 
@@ -29,6 +29,7 @@ from collectra.utils import change_dir
 
 from ...logger import get_logger
 from ..base import Task
+from ..metadata import ModelSetting
 from collectra.utils import threading_locked
 from ..machine_learning.class_names import (
     read_class_names,
@@ -142,11 +143,35 @@ def load_rfdetr_model(model_path: str | Path) -> RFDETR:
 
 
 class ObjectDetectorRFDETR(CocoDetectionData, RFDETRAdaptationCommands, ObjectDetector):
-    """RF-DETR task backed by the Roboflow rfdetr package."""
+    """Find regions of an image, such as labels, with an RF-DETR model.
 
-    model: Any = None  # a path or a loaded RF-DETR model
-    original_model_path: str | Path | None = None
-    batch_size: int = Field(default=1, ge=1)
+    Each output names one kind of region (a class the model was trained on),
+    and every region found becomes an ImageCrop of that output. Crops of
+    the outputs listed in ``orient`` are turned upright. The model is trained
+    on the collection's own images, from a pretrained RF-DETR (Roboflow).
+    """
+
+    example = """\
+label_detector:
+  type: collectra.ObjectDetectorRFDETR
+  model: label_detector.pt
+  input: specimen_sheet
+  output:
+  - label
+  - barcode
+  orient:
+  - label
+"""
+
+    model: ModelSetting = Field(
+        default=None,
+        description="The trained model file. Empty uses RF-DETR's pretrained "
+        "base model, a starting point for training.",
+    )
+    # Where the model was loaded from, kept by the task as it runs.
+    original_model_path: str | Path | None = Field(
+        default=None, exclude=True, repr=False
+    )
 
     def __init__(
         self,

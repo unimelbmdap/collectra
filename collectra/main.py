@@ -31,6 +31,14 @@ def find_pipeline(argv: list[str]) -> tuple[Path, list[str]]:
     raise SystemExit("Missing required option: --pipeline PATH")
 
 
+def _needs_no_pipeline(argv: list[str]) -> bool:
+    """Whether ``argv`` is a command of Collectra itself, such as ``tasks``."""
+    from .app import COMMANDS
+
+    given = any(a == "--pipeline" or a.startswith("--pipeline=") for a in argv)
+    return bool(argv) and argv[0] in COMMANDS and not given
+
+
 def resolve_workflow_path(workflow: Path) -> "Pipeline":
     """Backward-compatible name for loading a pipeline."""
     from .pipelines.base import Pipeline
@@ -46,6 +54,10 @@ def main(
 ):
     """Load the selected pipeline and delegate its runtime object to Cappa."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if pipeline_path is None and _needs_no_pipeline(arguments):
+        from .app import CollectraApp
+
+        return invoke(CollectraApp(), arguments, name=program_name)
     if pipeline_path is None:
         pipeline_path, arguments = find_pipeline(arguments)
     from .pipelines.base import Pipeline

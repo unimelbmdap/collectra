@@ -216,3 +216,6 @@ adapt-yolo-feature-fusion.py
 build-htr.sh
 hespi-add-links.py
 hespi-fix-link-parents.py
+boxes.csv
+confusion.csv
+metrics.csv

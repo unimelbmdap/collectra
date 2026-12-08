@@ -12,6 +12,7 @@ from cappa import Arg
 
 from collectra.cli import command
 from .adaptation_commands import YOLOAdaptationCommands
+from ..metadata import Requirement
 from .base import (
     Batch,
     Epochs,
@@ -79,14 +80,53 @@ class DetectionResult:
 
 
 class ObjectDetectorYOLO(YOLOAdaptationCommands, YOLOTask, ObjectDetector):
-    singletons: bool = False
-    batch_size: int = Field(default=1, ge=1)
+    """Find regions of an image, such as labels, with an Ultralytics YOLO model.
+
+    Each output names one kind of region (a class the model was trained on),
+    and every region found becomes an ImageCrop of that output. The model is
+    trained on the collection's own images, from a pretrained YOLO.
+    """
+
+    requires = (
+        Requirement.install("collectra[yolo]"),
+        *ObjectDetector.requires[1:],
+    )
+    example = """\
+label_detector:
+  type: collectra.ObjectDetectorYOLO
+  model: label_detector.pt
+  input: specimen_sheet
+  output:
+  - label
+  - barcode
+"""
+
+    singletons: bool = Field(
+        default=False,
+        description="Keep at most one region of each output: the one the "
+        "model is surest of.",
+    )
     # Ultralytics' own defaults, where they differ from the shared ones.
-    batch: int = Field(default=16, ge=1)
-    learning_rate: float = Field(default=0.01, gt=0)
-    weight_decay: float = Field(default=0.0005, ge=0)
-    # Overlap above which two boxes of one class count as the same object.
-    iou: float = Field(default=0.7, gt=0, le=1)
+    batch: int = Field(
+        default=16, ge=1, description=ObjectDetector.model_fields["batch"].description
+    )
+    learning_rate: float = Field(
+        default=0.01,
+        gt=0,
+        description=ObjectDetector.model_fields["learning_rate"].description,
+    )
+    weight_decay: float = Field(
+        default=0.0005,
+        ge=0,
+        description=ObjectDetector.model_fields["weight_decay"].description,
+    )
+    iou: float = Field(
+        default=0.7,
+        gt=0,
+        le=1,
+        description="How much two regions of one output must overlap, from 0 "
+        "to 1, to count as the same object.",
+    )
 
     RENAMED_SETTINGS = {**ObjectDetector.RENAMED_SETTINGS, "lr0": "learning_rate"}
 

@@ -1,0 +1,3 @@
+title: Read a label
+summary: A language model reads the whole image and gives each field as its own output. The smallest useful pipeline.
+when_to_use: The image is mostly the label, or the fields can be read from the whole image at once, as in "read the collector, date and locality from each photo".

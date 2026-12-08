@@ -12,6 +12,7 @@ Use annotated crops with source-image relationships for training.
    object_detection_rfdetr
    object_detection_detr
    object_detection_sam3
+   object_detection_evaluation
 
 Shared settings
 ---------------
@@ -32,28 +33,16 @@ declares the settings they have in common. Give them in the task's
       threshold: 0.3
       epochs: 200
 
-``resolution``
-    Image size in pixels (default 1280). Training always uses it. Running uses
-    it only when you set it, so a model otherwise keeps the size it was trained
-    with.
-``threshold``
-    Minimum confidence for a detection, from 0 to 1 (default 0.25).
-``epochs``, ``batch``, ``learning_rate``, ``weight_decay``
-    Training settings. Each backend keeps the default that suits its library
-    (for example ``batch`` is 16 for YOLO, 4 for RF-DETR and 2 for DETR).
+Each detector's page lists all its settings, with their defaults. Each
+backend keeps the training defaults that suit its library (for example
+``batch`` is 16 for YOLO, 4 for RF-DETR and 2 for DETR).
 
-``orient``
-    Output classes whose crops are oriented after detection (default none).
-    Each crop of these classes goes through an orientation model, as
-    :doc:`image_orientation` does, and is saved facing the predicted way up.
-    Crops of other classes keep the orientation of their image. Every name must
-    be one of the detector's outputs.
-``orienter_model``
-    The orientation checkpoint used for ``orient``, relative to the pipeline
-    folder. Without it, the published model of
-    `deep-image-orientation-detection
-    <https://github.com/duartebarbosadev/deep-image-orientation-detection>`_
-    is downloaded from Hugging Face on first use and cached.
+``orient`` turns the crops of the outputs it names upright as they are made,
+as :doc:`image_orientation` does, and saves them facing the predicted way up.
+Crops of other outputs keep the orientation of their image. Without
+``orienter_model``, the published model of `deep-image-orientation-detection
+<https://github.com/duartebarbosadev/deep-image-orientation-detection>`_ is
+downloaded from Hugging Face on first use and cached.
 
 .. code-block:: yaml
 
@@ -75,5 +64,9 @@ To write your own detector, subclass ``ObjectDetector`` and implement
 images at once also implements ``_predict_batch``, and ``prefetch`` then works
 for it without more code.
 
-All the detectors expose ``run`` and ``train``. To extract crop images or
-evaluate predicted boxes, use the commands on :doc:`../artefacts/image_crop`.
+All the detectors expose ``run``, ``train`` and ``evaluate``. ``evaluate``
+scores a detector against pages marked by hand (mAP50, mAP50-95, precision,
+recall, every box's outcome and a confusion matrix): see
+:doc:`object_detection_evaluation`. To extract crop images, or compare boxes
+already saved in two folders of results, use the commands on
+:doc:`../artefacts/image_crop`.

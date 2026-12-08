@@ -223,7 +223,6 @@ def test_files_are_written_once(tmp_path):
 
 def test_the_text_tasks_share_the_parent_class():
     from collectra.tasks.canonicalisers import LLMCanonicaliser
-    from collectra.tasks.irn_resolvers import IRNResolver
     from collectra.tasks.llms import LLM
     from collectra.tasks.ocr import OCRSuraya
     from collectra.tasks.ocr_huggingface import OCRHuggingFace
@@ -232,7 +231,6 @@ def test_the_text_tasks_share_the_parent_class():
     for cls in (
         LLM,
         LLMCanonicaliser,
-        IRNResolver,
         OCRSuraya,
         OCRHuggingFace,
         ConcatenateText,

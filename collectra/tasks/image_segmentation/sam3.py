@@ -14,7 +14,9 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
+
+from pydantic import Field, field_validator
 
 from cappa import Arg
 import numpy as np
@@ -23,6 +25,7 @@ from PIL import Image as PILImage
 
 from collectra.cli import command
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.types.images import Image, ImageSegmentation
 from collectra.utils import threading_locked
 
@@ -219,27 +222,71 @@ class Sam3Backend:
 
 
 class ImageSegmenterSam3(Sam3Backend, SegmentationTrainingData, Task):
-    """Find all instances matching text prompts and return one mask per instance."""
+    """Outline each object described in words, such as each specimen, with SAM 3.
 
-    def __init__(
-        self,
-        name: str,
-        model: str | Path = "",
-        prompt: str = "",
-        prompts: dict[str, str] | None = None,
-        version: str = "sam3.1",
-        threshold: float = 0.5,
-        device: str = "cuda",
-        **kwargs,
-    ):
+    Each output names one kind of object, and every one found becomes an
+    ImageSegmentation of that output: the image cut to the object's outline
+    (a mask), not just a rectangle around it.
+
+    It needs no training: each output is found from a prompt. ``prompts``
+    gives each output its own (and then only the outputs in it are found);
+    without it, every output uses ``prompt``, or else its own name. It can be
+    fine-tuned on the collection's own images when the prompts are not enough.
+    """
+
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("collectra[sam3]"),
+        Requirement.gpu("needs an NVIDIA (CUDA) GPU, on Linux"),
+    )
+    example = """\
+specimen_outliner:
+  type: collectra.ImageSegmenterSam3
+  input: specimen_sheet
+  output: specimen
+  prompts:
+    specimen: a fossil specimen on a rock
+"""
+
+    model: str | Path = Field(
+        default="",
+        description="A SAM 3 model fine-tuned on the collection. Empty uses "
+        "Meta's released weights.",
+    )
+    prompt: str = Field(
+        default="",
+        description="The words describing what to find, for every output. "
+        "Empty uses each output's own name, with underscores as spaces.",
+    )
+    prompts: dict[str, str] = Field(
+        default_factory=dict,
+        description="The words describing what to find, for each output by "
+        "name. Only the outputs given here are found.",
+    )
+    version: Literal["sam3", "sam3.1"] = Field(
+        default="sam3.1",
+        description="Which of Meta's released weights to download: sam3 or " "sam3.1.",
+    )
+    threshold: float = Field(
+        default=0.5,
+        ge=0,
+        le=1,
+        description="How sure the model must be, from 0 to 1, for an object "
+        "to be kept.",
+    )
+    device: str = Field(
+        default="cuda",
+        description="Where to run the model. SAM 3 needs an NVIDIA (CUDA) GPU.",
+    )
+
+    def __init__(self, name: str, **kwargs):
         super().__init__(name, **kwargs)
-        if version not in {"sam3", "sam3.1"}:
-            raise ValueError("version must be sam3 or sam3.1")
-        if not 0 <= threshold <= 1:
-            raise ValueError("threshold must be between 0 and 1")
-        self.model, self.prompt, self.prompts = model, prompt, prompts or {}
-        self.version, self.threshold, self.device = version, threshold, device
         self._processor = None
+
+    @field_validator("prompts", mode="before")
+    @classmethod
+    def _no_prompts_is_empty(cls, value):
+        return value or {}
 
     def attributes_to_ignore(self):
         return super().attributes_to_ignore() | {"_processor"}

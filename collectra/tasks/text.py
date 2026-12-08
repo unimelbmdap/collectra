@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from pydantic import Field
 
+from collectra.tasks.metadata import TaskCategory
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.texts import Text
 
@@ -11,12 +12,32 @@ __all__ = ["ConcatenateText"]
 
 
 class ConcatenateText(TextOutputTask):
-    """Join every input Text artefact into one Text artefact."""
+    """Join every input Text artefact into one Text artefact.
 
-    collective: bool = True
+    All the texts of a page, from every input, are joined in order with
+    ``separator`` (a new line by default) into one text.
+    """
 
-    def __init__(self, name: str, separator: str = "\n", **kwargs: Any) -> None:
-        super().__init__(name, separator=separator, **kwargs)
+    category = TaskCategory.TIDY_TEXT
+    example = """\
+all_label_text:
+  type: collectra.ConcatenateText
+  input:
+  - label_text
+  - annotation_text
+  output: all_text
+  separator: "\\n\\n"
+"""
+
+    collective: bool = Field(
+        default=True,
+        description="Join every text of a page from all the inputs into one. "
+        "Set it to false to make one text from each combination of inputs.",
+    )
+    separator: str = Field(
+        default="\n",
+        description="What goes between the texts joined.",
+    )
 
     def input_type(self) -> type:
         return Text

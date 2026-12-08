@@ -1,0 +1,3 @@
+title: Sort, then read each kind its own way
+summary: A classifier sorts each label as handwritten or printed, and each kind goes to its own reader, with its own instructions and model.
+when_to_use: Some images need different handling from others, such as handwritten labels that need a stronger (dearer) model than printed ones.

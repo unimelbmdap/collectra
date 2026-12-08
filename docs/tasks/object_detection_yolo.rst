@@ -15,6 +15,12 @@ For example, configure a detector trained to identify specimen labels:
 
 Replace the checkpoint path and output labels with those for your model.
 
+Settings
+--------
+
+.. collectra-task:: collectra.ObjectDetectorYOLO
+   :no-description:
+
 Commands
 --------
 
@@ -35,7 +41,7 @@ Model-specific options and their defaults are described in ``run --help`` and
 ``train --help``.
 
 Multiview feature fusion
------------------------
+------------------------
 
 The task command ``adapt-feature-fusion`` adapts a pretrained RGB detection checkpoint
 for spatially registered RGB views. Every view passes through shared backbone

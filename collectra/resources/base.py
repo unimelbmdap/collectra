@@ -1,8 +1,9 @@
 """The base class for pipeline resources."""
 
 import re
+from typing import ClassVar
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from collectra.commons import PositionalFields
 
@@ -22,8 +23,15 @@ class Resource(PositionalFields, BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
+    # A minimal pipeline entry for the resource, in YAML, for its card.
+    example: ClassVar[str] = ""
+
     name: str
-    description: str = ""
+    description: str = Field(
+        default="",
+        description="What the resource holds, in a sentence. A language model "
+        "sees it when the resource is offered as a tool.",
+    )
 
     @field_validator("name")
     @classmethod

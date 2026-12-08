@@ -24,6 +24,12 @@ all non-excluded images are training examples, checkpoint selection uses trainin
 loss, and early stopping is disabled. A specified validation partition with no
 usable images is an error.
 
+Settings
+--------
+
+.. collectra-task:: collectra.ImageClassifierTorchvision
+   :no-description:
+
 Commands
 --------
 

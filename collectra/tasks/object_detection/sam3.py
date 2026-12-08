@@ -26,6 +26,7 @@ from ..machine_learning.training import (
     prepare_object_detection_inputs,
     run_training_command,
 )
+from ..metadata import Requirement
 from .base import Batch, Epochs, ObjectDetector
 from .coco_data import CocoDetectionData
 from .detr import DetectionTrainResult
@@ -36,24 +37,60 @@ __all__ = ["ObjectDetectorSam3"]
 class ObjectDetectorSam3(Sam3Backend, CocoDetectionData, ObjectDetector):
     """Find objects by describing them in words.
 
-    Attributes:
-        model: A fine-tuned SAM 3 checkpoint. Empty uses Meta's released weights.
-        prompt: The text prompt for every output. Empty uses each output's own
-            name, with underscores as spaces.
-        prompts: Output name to text prompt, for outputs that need their own.
-        version: Which of Meta's released weights to download: sam3 or sam3.1.
-        threshold: Minimum confidence for a detection, from 0 to 1.
-        device: Where to run the model. SAM 3 needs a CUDA GPU.
-
     SAM 3 always works at its own image size, so ``resolution`` has no effect.
+
+    It needs no training: each output is found from a prompt, and every region
+    found becomes an ImageCrop of that output. ``prompts`` gives each output
+    its own (and then only the outputs in it are found); without it, every
+    output uses ``prompt``, or else its own name. It can be
+    fine-tuned on the collection's own images when the prompts are not enough.
     """
 
-    model: str | Path = ""
-    prompt: str = ""
-    prompts: dict[str, str] = Field(default_factory=dict)
-    version: Literal["sam3", "sam3.1"] = "sam3.1"
-    threshold: float = Field(default=0.5, ge=0, le=1)
-    device: str = "cuda"
+    requires = (
+        Requirement.install("collectra[sam3]"),
+        Requirement.gpu("needs an NVIDIA (CUDA) GPU, on Linux"),
+    )
+    example = """\
+label_finder:
+  type: collectra.ObjectDetectorSam3
+  input: specimen_sheet
+  output:
+  - label
+  - ruler
+  prompts:
+    label: a paper label with writing on it
+    ruler: a ruler or scale bar
+"""
+
+    model: str | Path = Field(
+        default="",
+        description="A SAM 3 model fine-tuned on the collection. Empty uses "
+        "Meta's released weights.",
+    )
+    prompt: str = Field(
+        default="",
+        description="The words describing what to find, for every output. "
+        "Empty uses each output's own name, with underscores as spaces.",
+    )
+    prompts: dict[str, str] = Field(
+        default_factory=dict,
+        description="The words describing what to find, for each output by "
+        "name. Only the outputs given here are found.",
+    )
+    version: Literal["sam3", "sam3.1"] = Field(
+        default="sam3.1",
+        description="Which of Meta's released weights to download: sam3 or " "sam3.1.",
+    )
+    threshold: float = Field(
+        default=0.5,
+        ge=0,
+        le=1,
+        description=ObjectDetector.model_fields["threshold"].description,
+    )
+    device: str = Field(
+        default="cuda",
+        description="Where to run the model. SAM 3 needs an NVIDIA (CUDA) GPU.",
+    )
 
     _processor: Any = PrivateAttr(default=None)
 

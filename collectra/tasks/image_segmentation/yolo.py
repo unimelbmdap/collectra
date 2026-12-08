@@ -12,12 +12,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
+from pydantic import Field, field_validator
+
 from cappa import Arg
 import numpy as np
 from PIL import Image as PILImage
 
 from collectra.cli import command
 from collectra.tasks.base import Task
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.types.images import Image, ImageSegmentation
 from collectra.utils import threading_locked
 
@@ -38,34 +41,66 @@ def yolo_device(device, num_gpus=1):
 
 
 class ImageSegmenterYOLO(SegmentationTrainingData, Task):
-    """Predict one source-aligned ImageSegmentation for each detected instance.
+    """Outline each object of a kind, such as each specimen, with a YOLO model.
+
+    Each output names one kind of object, and every one found becomes an
+    ImageSegmentation of that output: the image cut to the object's outline
+    (a mask), not just a rectangle around it.
 
     ``model`` is an Ultralytics segmentation model name or a local YOLO
     checkpoint. Training learns the annotation names as classes. SAM prompt and
     version settings are accepted for pipeline migration, but are not used.
     """
 
-    def __init__(
-        self,
-        name: str,
-        model: str | Path = "yolo11n-seg.pt",
-        threshold: float = 0.5,
-        device: str | None = None,
-        resolution: int | None = None,
-        **kwargs,
-    ):
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("collectra[yolo]"),
+        Requirement.trained_model(
+            "train one in Collectra from images with the objects outlined, "
+            "using the task's train command"
+        ),
+        Requirement.gpu("training needs a GPU; running is faster with one"),
+    )
+    example = """\
+specimen_outliner:
+  type: collectra.ImageSegmenterYOLO
+  model: specimen_outliner.pt
+  input: specimen_sheet
+  output: specimen
+"""
+
+    model: str | Path = Field(
+        default="yolo11n-seg.pt",
+        description="The trained model file, or the name of an Ultralytics "
+        "segmentation model to start training from.",
+    )
+    threshold: float = Field(
+        default=0.5,
+        ge=0,
+        le=1,
+        description="How sure the model must be, from 0 to 1, for an object "
+        "to be kept.",
+    )
+    device: str | None = Field(
+        default=None,
+        description="Where to run the model, such as cuda, mps or cpu. Empty "
+        "picks the fastest there is.",
+    )
+    resolution: int | None = Field(
+        default=None,
+        ge=1,
+        description="The image size, in pixels, the model works at. Empty uses "
+        "the size it was trained at.",
+    )
+
+    def __init__(self, name: str, **kwargs):
         super().__init__(name, **kwargs)
-        if not 0 <= threshold <= 1:
-            raise ValueError("threshold must be between 0 and 1")
-        if resolution is not None and resolution < 1:
-            raise ValueError("resolution must be positive")
-        self.model, self.threshold, self.device = (
-            model or "yolo11n-seg.pt",
-            threshold,
-            device,
-        )
-        self.resolution = resolution
         self._predictor = None
+
+    @field_validator("model", mode="before")
+    @classmethod
+    def _empty_model_is_the_default(cls, value):
+        return value or "yolo11n-seg.pt"
 
     def resolved_device(self) -> str:
         """The device given, or else the best one this machine has."""

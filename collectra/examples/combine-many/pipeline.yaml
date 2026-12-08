@@ -1,0 +1,34 @@
+# Read many at once: an input written with a + at the end gives the task all
+# of those artefacts together, instead of running it once for each.
+#
+# Here the reader sees every annotation on the sheet in one go, so it can
+# say which determination is the latest.
+CombineMany:
+  type: collectra.Pipeline
+  ext: sheet
+  version: '1.0'
+  description: Read all the determination slips on a sheet together.
+
+slip_finder:
+  type: collectra.ObjectDetectorSam3
+  input: specimen_sheet
+  output: slip
+  prompts:
+    slip: a small determination slip with a plant name written on it
+
+determination_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  # slip+ is every slip on the sheet, at once. Without the +, the reader
+  # would run once per slip and could not compare them.
+  input: slip+
+  output:
+  - latest_determination
+  - all_determinations
+  template: |
+    These are all the determination slips on one herbarium sheet.
+
+    latest_determination: the most recent name given, as written.
+    all_determinations: every name given, oldest first, one per line.
+
+    {slip}

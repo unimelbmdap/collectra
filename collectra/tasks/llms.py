@@ -13,7 +13,7 @@ With ``batch`` (or a run's ``--batch``), the prompts go through the provider's
 batch API (Anthropic, OpenAI, Gemini), at about half the price.
 
 Classes:
-    LLM: Task for Large Language Model inference operations
+    LLM: Ask a language model to read images or texts and give one or more fields
 """
 
 __all__ = ["LLM", "model_id"]
@@ -28,14 +28,16 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 import yaml
 from cappa import Arg
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, create_model, field_validator
+from pydantic import BaseModel, Field, create_model, field_validator, model_validator
 
 from collectra.cli import command
+from collectra.tasks.base import Many
+from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.tasks.text_output import TextOutputTask
 from collectra.types.images import Image
 from collectra.types.texts import Text
@@ -49,7 +51,17 @@ load_dotenv()
 
 logger = get_logger(__name__)
 
+# Added to the preamble of a task with answer_from.
+ANSWER_FROM_INSTRUCTION = (
+    "Answer with only the id of the matching entry in {lookup}, or with an empty "
+    'string ("") if no entry is clearly the same. Do not guess.'
+)
+
+# Answers that mean "no match" to a task with answer_from (lower case).
+NO_ANSWER = {"", "none", "n/a", "na", "null", "-", "no match", "unknown"}
+
 DEFAULT_SYSTEM = "You are a helpful assistant."
+DEFAULT_DELIMITER = "\n---\n"  # between the items of a many input
 # How often the model may be asked to correct an answer that does not fit.
 RETRIES = 3
 # With the batch API: files gathered for one batch, how long a request waits
@@ -122,8 +134,8 @@ _loop: asyncio.AbstractEventLoop | None = None
 _loop_lock = threading.Lock()
 
 
-def _run(coroutine):
-    """Run ``coroutine`` on the shared event loop and wait for its result."""
+def _submit(coroutine):
+    """Start ``coroutine`` on the shared event loop; return its future."""
     global _loop
     with _loop_lock:
         if _loop is None:
@@ -131,7 +143,12 @@ def _run(coroutine):
             threading.Thread(
                 target=_loop.run_forever, name="collectra-llm", daemon=True
             ).start()
-    return asyncio.run_coroutine_threadsafe(coroutine, _loop).result()
+    return asyncio.run_coroutine_threadsafe(coroutine, _loop)
+
+
+def _run(coroutine):
+    """Run ``coroutine`` on the shared event loop and wait for its result."""
+    return _submit(coroutine).result()
 
 
 @dataclass
@@ -167,66 +184,171 @@ def _limited_lookups(task: "LLM", tools: list):
 
 
 class LLM(TextOutputTask):
-    """Task for Large Language Model inference operations.
+    """Ask a language model to read images or texts and give one or more fields.
 
-    Attributes:
-        name (str): Name identifier for the LLM task.
-        model (str): The model, as ``provider:model`` or a bare hosted name.
-        template (str | Path): Prompt template string or path to template file.
-            ``prompt`` is accepted as an alias, matching other tasks' option name.
-        preamble (str): Text put before the template.
-        system (str): The system prompt.
-        temperature (float | None): Sampling temperature for generation. Leave
-            unset (None) to use the model's own default.
-        max_tokens (int): Maximum number of tokens to generate.
-        cache (bool): Use prompt caching (default True). The fixed text before
-            the first image is cached too, so it is reused across pages.
-        batch_size (int): Number of prompts sent to the model concurrently when
-            the pipeline prefetches many files at once. 1 disables batching.
-        batch (bool): Send the prompts through the provider's batch API, at
-            about half the price; results can take up to a day. Files are
-            gathered ``BATCH_API_FILES`` at a time (or ``batch_size``, if
-            larger) and sent as one batch. ``--batch`` turns this on for a run.
-        output: One node name, or several. With several, the model answers in
-            structured form: one string field per node, named after the node,
-            and every node gets a Text (empty when the model found nothing).
-            The prompt template is where each field is described.
-        tools: Names of pipeline resources (such as ``EntityLookup``) the model
-            may call before answering. A task with tools needs a model that
-            supports tool calling. With several outputs the answer is given by
-            calling one more tool, whose fields are the outputs.
-        max_tool_calls (int): The most lookups the model may make per prompt.
+    The prompt (``template``, with ``preamble`` and ``system``) says what to
+    read and how to write each field; ``{input}`` placeholders in it are filled
+    with the task's inputs, images included. With one output the answer is that
+    output's text; with several, the model gives one field per output, named
+    after it. A language model can also tidy or match values, given lookups
+    as ``tools``, and pick a catalogue record with ``answer_from``.
+
+    With several outputs the model answers in structured form, one string
+    field per output, and every output gets a Text (empty when the model found
+    nothing); the template is where each field is described. With ``tools``
+    and several outputs, the answer is given by calling one more tool, whose
+    fields are the outputs. With ``answer_from``, an answer that is not one of
+    the lookup's ids (such as ``none`` or a name) is saved as an empty text,
+    and the preamble gets a line asking for only the id.
     """
 
-    def __init__(self, name: str, model: str, **kwargs):
-        super().__init__(name, **kwargs)
-        if kwargs.get("template") and kwargs.get("prompt"):
-            raise ValueError(
-                f"LLM task {name!r} sets both template and prompt; use only one"
-            )
-        self.template: str = kwargs.get("template") or kwargs.get("prompt", "")
-        self.preamble: str = kwargs.get("preamble", "")
-        # None leaves the model at its own default: some models reject the setting.
-        self.temperature = kwargs.get("temperature")
-        self.max_tokens = kwargs.get("max_tokens", None)
-        self.cache = bool(kwargs.get("cache", True))
-        self.model = model
-        self.batch_size = int(self.batch_size)  # the Task base requires >= 1
-        self.batch = bool(kwargs.get("batch", False))
-        self._prefetched: dict[str, list] = {}
-        if len(self.output_names) != len(set(self.output_names)):
-            raise ValueError(f"LLM task {name!r} lists the same output more than once")
-        tools = kwargs.get("tools")
-        self.tools = (
-            [tools] if isinstance(tools, str) else [str(t) for t in tools or []]
-        )
-        self.max_tool_calls = int(kwargs.get("max_tool_calls", 5))
-        if self.max_tool_calls < 1:
-            raise ValueError(f"LLM task {name!r} needs max_tool_calls >= 1")
+    accepts_many = True
+    # Other names a pipeline file may give a setting.
+    SETTING_ALIASES: ClassVar[dict[str, str]] = {"prompt": "template"}
+    category = TaskCategory.EXTRACT_FIELDS
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.api_key(
+            "from the model's provider (such as Anthropic, OpenAI or Google); "
+            "none for a local model run with Ollama"
+        ),
+        Requirement.costs_money(
+            "the provider charges for each page; a local model is free"
+        ),
+    )
+    example = """\
+label_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: label
+  output:
+  - collector
+  - date
+  template: |
+    Read this specimen label. Give the collector's name and the date of
+    collection exactly as written, or leave a field empty if it is not there.
 
-        self.system: str = kwargs.get("system", "") or DEFAULT_SYSTEM
+    {label}
+"""
+
+    model: str = Field(
+        description="The language model, as provider:model (such as "
+        "anthropic:claude-sonnet-5-5), or a hosted model's name alone (such as "
+        "claude-sonnet-5-5). A local model run with Ollama is ollama:<name>."
+    )
+    template: str = Field(
+        default="",
+        description="The prompt: what to read and how to give each field. Each "
+        "{input} in it is replaced by that input, a text or an image. prompt is "
+        "accepted as another name for it.",
+    )
+    preamble: str = Field(
+        default="",
+        description="Text put before the template, such as rules shared by "
+        "several tasks.",
+    )
+    system: str = Field(
+        default=DEFAULT_SYSTEM,
+        description="The system prompt: who the model is to be, such as an "
+        "expert in the collection. Empty uses a plain default.",
+    )
+    temperature: float | None = Field(
+        default=None,
+        description="How much the answers vary, from 0 (the same each time) "
+        "up. Empty uses the model's own default; some models reject it.",
+    )
+    max_tokens: int | None = Field(
+        default=None,
+        description="The longest answer the model may give, in tokens. Empty "
+        "uses the model's own limit.",
+    )
+    cache: bool = Field(
+        default=True,
+        description="Use the provider's prompt caching: the fixed text before "
+        "the first image is then charged in full only once, not for each page.",
+    )
+    batch: bool = Field(
+        default=False,
+        description="Send the prompts through the provider's batch API, at "
+        "about half the price; results can take up to a day. Files are gathered "
+        "BATCH_API_FILES at a time (or batch_size, if larger) and sent as one "
+        "batch. --batch turns this on for one run.",
+    )
+    tools: list[str] = Field(
+        default_factory=list,
+        description="Names of the pipeline's lookups (such as an EntityLookup) "
+        "the model may search before answering. Needs a model that can call "
+        "tools.",
+    )
+    max_tool_calls: int = Field(
+        default=5,
+        description="The most lookups the model may make for one prompt.",
+    )
+    answer_from: str | None = Field(
+        default=None,
+        description="The name of a lookup with an id_column. The answer is then "
+        'one of its ids (such as a catalogue IRN; "IRN 18903" is read as '
+        "18903), or empty when nothing clearly matches. The lookup is added to "
+        "tools. Only for a task with one output.",
+    )
+    delimiter: str = Field(
+        default=DEFAULT_DELIMITER,
+        description="What goes between the artefacts of an input written "
+        "name+, which all go in its one placeholder: texts are joined with it, "
+        "and it is put between images.",
+    )
+
+    def __init__(self, name: str, model: str, **kwargs):
+        super().__init__(name, model=model, **kwargs)
+        self._prefetched: dict[str, list] = {}
+        if self.answer_from is not None:
+            if self.answer_from not in self.tools:
+                self.tools.append(self.answer_from)
+            rule = ANSWER_FROM_INSTRUCTION.format(lookup=self.answer_from)
+            self.preamble = f"{self.preamble}\n\n{rule}" if self.preamble else rule
         # The system prompt, then (once a prompt is built) the user's content.
         self.messages: list = [self.system]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _prompt_is_another_name_for_template(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or "prompt" not in data:
+            return data
+        data = dict(data)
+        prompt = data.pop("prompt")
+        if data.get("template") and prompt:
+            raise ValueError(
+                f"LLM task {data.get('name')!r} sets both template and prompt; "
+                "use only one"
+            )
+        data["template"] = data.get("template") or prompt or ""
+        return data
+
+    @field_validator("system", mode="before")
+    @classmethod
+    def _empty_system_is_the_default(cls, value: Any) -> Any:
+        return value or DEFAULT_SYSTEM
+
+    @field_validator("tools", mode="before")
+    @classmethod
+    def _one_tool_or_several(cls, value: Any) -> Any:
+        if value is None:
+            return []
+        return [value] if isinstance(value, str) else [str(tool) for tool in value]
+
+    @model_validator(mode="after")
+    def _settings_fit_together(self) -> "LLM":
+        if len(self.output_names) != len(set(self.output_names)):
+            raise ValueError(
+                f"LLM task {self.name!r} lists the same output more than once"
+            )
+        if self.max_tool_calls < 1:
+            raise ValueError(f"LLM task {self.name!r} needs max_tool_calls >= 1")
+        if self.answer_from is not None and self.is_structured:
+            raise ValueError(
+                f"LLM task {self.name!r}: answer_from is for a task with one output"
+            )
+        return self
 
     @cached_property
     def llm(self):
@@ -404,6 +526,33 @@ class LLM(TextOutputTask):
                     f"Task {self.name!r} uses unknown tool {tool!r}. "
                     f"Available tools: {', '.join(sorted(resources)) or 'none'}"
                 )
+        if self.answer_from is not None and not getattr(
+            resources[self.answer_from], "ids", None
+        ):
+            raise ValueError(
+                f"Task {self.name!r} takes its answer_from {self.answer_from!r}, "
+                "which has no ids: give that lookup a table and its id_column"
+            )
+
+    def _answer_id(self, answer: str) -> str:
+        """The answer as one of the ``answer_from`` lookup's ids, or ""."""
+        lookup = self.pipeline.resource(self.answer_from)
+        value = answer.strip().strip("\"'").strip().rstrip(".").strip()
+        if lookup.id_column:
+            prefix = re.match(
+                rf"{re.escape(lookup.id_column)}\s*[:#]?\s*", value, re.IGNORECASE
+            )
+            value = value[prefix.end() :] if prefix else value
+        if value in set(lookup.ids):
+            return value
+        if value.lower() not in NO_ANSWER:
+            logger.warning(
+                "Task '%s' answered %r, which is not an id in '%s': saved as empty",
+                self.name,
+                answer,
+                self.answer_from,
+            )
+        return ""
 
     def _tool_objects(self) -> dict[str, Any]:
         """The task's tools by name, taken from the pipeline's resources."""
@@ -434,6 +583,29 @@ class LLM(TextOutputTask):
         if isinstance(value, Image):
             return self.image_content(value)
         return self._add_text(value())
+
+    def _add_many(self, values: Many) -> list[dict]:
+        """The blocks for a many input: its items in order with the delimiter
+        between them, texts and delimiters next to each other joined into one
+        block. An empty input gives one empty text block."""
+        pieces: list[str | Image] = []
+        for index, value in enumerate(values):
+            if index:
+                pieces.append(self.delimiter)
+            pieces.append(value if isinstance(value, Image) else str(value()).strip())
+        blocks: list[dict] = []
+        text = ""
+        for piece in pieces:
+            if isinstance(piece, Image):
+                if text:
+                    blocks.append(self._add_text(text))
+                    text = ""
+                blocks.append(self.image_content(piece))
+            else:
+                text += piece
+        if text or not blocks:
+            blocks.append(self._add_text(text))
+        return blocks
 
     def _add_text(self, text: str) -> dict:
         text = (
@@ -473,7 +645,10 @@ class LLM(TextOutputTask):
             for arg in args:
                 key = arg.name
                 if key == item:
-                    messages.append(self._add_content(arg))
+                    if isinstance(arg, Many):
+                        messages.extend(self._add_many(arg))
+                    else:
+                        messages.append(self._add_content(arg))
                     replaced = True
                     break
             if item == "entities" and kwargs.get("entities", None):
@@ -681,7 +856,8 @@ class LLM(TextOutputTask):
         if self.is_structured:
             return self._fields(response.output)
         output = response.output
-        return "" if output in ('""', "''") else output.strip()
+        output = "" if output in ('""', "''") else output.strip()
+        return self._answer_id(output) if self.answer_from else output
 
     def run(self, *args: Text | Image) -> Text | list[Text] | None:
         """Fill the template with ``args``, ask the model and return its answer.

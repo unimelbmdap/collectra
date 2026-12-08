@@ -8,6 +8,9 @@ and kept for ``run``. A backend adds only what is really its own.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import logging
 import platform
 import warnings
 from pathlib import Path
@@ -16,10 +19,12 @@ from typing import Annotated, Any, ClassVar
 from cappa import Arg
 from pydantic import Field, PrivateAttr, field_validator, model_validator
 
+from collectra.cli import command
 from collectra.types.images import Image, ImageCrop, Orientation
 from collectra.utils import threading_locked
 
 from ..base import Task
+from ..metadata import Requirement, TaskCategory
 from .batching import image_cache_key
 
 # Command-line options the detectors share. Leaving one out keeps the task's
@@ -34,6 +39,27 @@ TrainResolution = Annotated[
     int | None,
     Arg(help="Image size in pixels to train at. Omit to use the task's setting."),
 ]
+
+
+def _relative_to(path: Path, folder: Path) -> str:
+    """``path`` from inside ``folder``, if it is there."""
+    return str(path.relative_to(folder)) if path.is_relative_to(folder) else str(path)
+
+
+@contextlib.contextmanager
+def _quietly():
+    """Hide what a detector prints, and logs below a warning, such as
+    Ultralytics' line for each image: its handler writes to the stdout of when
+    it was made, so only switching logging off hides it. Warnings still show."""
+    kept = logging.root.manager.disable
+    logging.disable(max(kept, logging.INFO))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            yield
+    finally:
+        logging.disable(kept)
+
+
 Threshold = Annotated[
     float | None,
     Arg(
@@ -59,34 +85,75 @@ WeightDecay = Annotated[
 class ObjectDetector(Task):
     """Settings and behaviour shared by all object detectors.
 
-    Attributes:
-        resolution: Image size in pixels. Training uses it (1280 unless set).
-            Running uses it only when it was set explicitly, so a model keeps
-            the size it was trained with unless you ask for another.
-        threshold: Minimum confidence for a detection, from 0 to 1.
-        epochs: Number of training epochs.
-        batch: Training batch size.
-        learning_rate: Training learning rate.
-        weight_decay: Training weight decay.
-        orient: Output classes whose crops are oriented with an ImageOrienter.
-        orienter_model: The orientation checkpoint for ``orient``; without it
-            the published default model is used.
-
     A backend overrides a default where its own library needs another value.
     Names that used to be accepted (``imgsz``) are still read, with a warning.
     """
 
-    resolution: int = Field(default=1280, gt=0)
-    threshold: float = Field(default=0.25, ge=0, le=1)
-    epochs: int = Field(default=100, ge=1)
-    batch: int = Field(default=4, ge=1)
-    learning_rate: float = Field(default=1e-4, gt=0)
-    weight_decay: float = Field(default=1e-4, ge=0)
-    orient: list[str] = Field(default_factory=list)
-    orienter_model: str | None = None
+    resolution: int = Field(
+        default=1280,
+        gt=0,
+        description="The image size, in pixels, the model works at. Training "
+        "uses it. Running uses it only when it is set, so a model keeps the "
+        "size it was trained at unless asked for another.",
+    )
+    threshold: float = Field(
+        default=0.25,
+        ge=0,
+        le=1,
+        description="How sure the model must be, from 0 to 1, for a region "
+        "to be kept.",
+    )
+    epochs: int = Field(
+        default=100,
+        ge=1,
+        description="How many times training goes through all the training " "images.",
+    )
+    batch: int = Field(
+        default=4,
+        ge=1,
+        description="How many images training learns from at once. Lower it "
+        "if training runs out of memory.",
+    )
+    learning_rate: float = Field(
+        default=1e-4,
+        gt=0,
+        description="How big a step training takes each time it learns; the "
+        "default suits most collections.",
+    )
+    weight_decay: float = Field(
+        default=1e-4,
+        ge=0,
+        description="How strongly training is kept from fitting the training "
+        "images too closely.",
+    )
+    orient: list[str] = Field(
+        default_factory=list,
+        description="The outputs whose crops are turned upright by an "
+        "orientation model, so text on them reads the right way up. Each must "
+        "be one of the task's outputs.",
+    )
+    orienter_model: str | None = Field(
+        default=None,
+        description="The orientation model used for orient, as a path from the "
+        "pipeline's folder. Empty uses the published one, downloaded when "
+        "first needed.",
+    )
 
     # Crops oriented in one pass of the orientation model.
     ORIENT_BATCH: ClassVar[int] = 16
+    # The confidence a detector runs at to be evaluated: low, so average
+    # precision sees nearly every box it could find, as COCO's does.
+    EVALUATION_THRESHOLD: ClassVar[float] = 0.001
+
+    category = TaskCategory.FIND_REGIONS
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.trained_model(
+            "train one in Collectra from images with the regions marked, "
+            "using the task's train command"
+        ),
+        Requirement.gpu("training needs a GPU; running is faster with one"),
+    )
 
     # Old name -> current name. A backend adds its own.
     RENAMED_SETTINGS: ClassVar[dict[str, str]] = {"imgsz": "resolution"}
@@ -213,6 +280,212 @@ class ObjectDetector(Task):
             if platform.system() == "Darwin"
             else "cuda" if torch.cuda.is_available() else "cpu"
         )
+
+    # --- evaluating against pages marked by hand ---------------------------------------
+
+    @command
+    def evaluate(
+        self,
+        inputs: Annotated[
+            list[str],
+            Arg(
+                help="Results folders, or folders of them, whose regions were marked by hand."
+            ),
+        ],
+        partition: Annotated[
+            str,
+            Arg(
+                help="Only the pages of this partition, such as validation or test. Omit for all pages."
+            ),
+        ] = "",
+        threshold: Threshold = None,
+        model: Annotated[
+            str,
+            Arg(help="Model checkpoint to evaluate. Omit to use the task's model."),
+        ] = "",
+        output: Annotated[
+            Path | None,
+            Arg(help="Save the metrics to this CSV file."),
+        ] = None,
+        boxes: Annotated[
+            Path | None,
+            Arg(
+                help="Save every box to this CSV file, one a row, as a true positive, "
+                "a false positive or a false negative, with its page, the marked "
+                "box's id, and the class it was confused with, if any."
+            ),
+        ] = None,
+        confusion: Annotated[
+            Path | None,
+            Arg(
+                help="Show the confusion matrix of which class each marked box was "
+                "found as, and save it to this CSV file."
+            ),
+        ] = None,
+    ):
+        """Score this detector against pages whose regions were marked by hand:
+        mAP50, mAP50-95, precision, recall and F1, overall and for each class.
+
+        The detector runs on each page's input image with a very low threshold,
+        so that average precision sees every box it could find. Precision and
+        recall count only the boxes at the task's threshold (or --threshold),
+        as a run keeps them. Every object detector is scored the same way.
+
+        --boxes and --confusion use the same boxes as precision and recall: those
+        at the threshold, matched at IoU 0.5. There are no true negatives in
+        object detection, as the empty background cannot be counted.
+        """
+        import sys
+
+        from rich.console import Console
+        from rich.markup import escape
+        from rich.progress import track
+
+        from collectra.evaluator.detection import (
+            Box,
+            box_outcomes,
+            confusion_matrix,
+            detection_metrics,
+            save_outcomes_csv,
+        )
+        from collectra.types.base import ArtefactNode
+        from collectra.utils import change_dir
+
+        from ..machine_learning.training import (
+            _file_partition,
+            _pipeline_for,
+            _training_files,
+        )
+
+        pipeline = _pipeline_for(self)
+        nodes = pipeline.node_manager
+        task_node = nodes.resolve_node(self.name)
+        sources = nodes.get_parents_artefact(task_node)
+        outputs = nodes.get_children_artefact(task_node)
+        classes = [node.name for node in outputs]
+        files = sorted(
+            {
+                page.resolve()
+                for value in inputs
+                for page in (
+                    [Path(value)]
+                    if Path(value).suffix == f".{pipeline.ext}"
+                    else _training_files(self, [value])
+                )
+                if page.is_dir()
+            }
+        )
+        if partition:
+            files = [file for file in files if _file_partition(file) == partition]
+        if not files:
+            where = f" in partition {partition!r}" if partition else ""
+            raise ValueError(f"No pages{where} found in: {', '.join(inputs)}")
+        if model:
+            self.model = model
+
+        def box(page: Path, crop: ImageCrop) -> Box:
+            # In the coordinates of the file, so crops of crops compare too.
+            half_width, half_height = crop.width_relative / 2, crop.height_relative / 2
+            return Box(
+                page=str(page),
+                image=_relative_to(Path(crop.data), page),
+                id=crop.id,
+                label=crop.name,
+                x1=crop.x_center - half_width,
+                y1=crop.y_center - half_height,
+                x2=crop.x_center + half_width,
+                y2=crop.y_center + half_height,
+                confidence=crop.confidence,
+            )
+
+        # Fixed to the real output now: the detectors' own messages are hidden below.
+        console = Console(file=sys.stdout)
+        gold, found = [], []
+        kept_threshold = self.threshold
+        self.threshold = self.EVALUATION_THRESHOLD
+        self.clear_prefetch()
+        missing = []  # pages without the task's input, so nothing to run on
+        try:
+            # As when running: the model's path is relative to the pipeline's folder.
+            with change_dir(pipeline.path):
+                self._init_model()
+            for file in track(
+                files,
+                description=f"Evaluating {escape(self.name)}",
+                console=console,
+                transient=True,
+            ):
+                images = [
+                    image
+                    for image in ArtefactNode.batch_process(file, sources)
+                    if isinstance(image, Image)
+                ]
+                if not images:
+                    missing.append(file)
+                    continue
+                gold += [
+                    box(file, crop)
+                    for crop in ArtefactNode.batch_process(file, outputs)
+                    if isinstance(crop, ImageCrop) and crop.name in classes
+                ]
+                for image in images:
+                    # At the low threshold, a detector's count of what it found
+                    # on each page is long and alarming: the table says it.
+                    with change_dir(pipeline.path), _quietly():
+                        crops = self.run(image)
+                    found += [box(file, c) for c in crops if c.name in classes]
+        finally:
+            self.threshold = kept_threshold
+        inputs_named = " or ".join(node.name for node in sources)
+        if len(missing) == len(files):
+            raise ValueError(
+                f"None of the {len(files)} pages has {inputs_named}, the input of "
+                f"{self.name}, so there is nothing to evaluate it on"
+            )
+        files = [file for file in files if file not in missing]
+        threshold = kept_threshold if threshold is None else threshold
+        report = detection_metrics(gold, found, threshold=threshold, classes=classes)
+        report.pages = len(files)
+        report.title = f"{pipeline.name} · {self.name} on {len(files)} pages" + (
+            f" ({partition})" if partition else ""
+        )
+        if missing:
+            console.print(
+                f"[yellow]![/yellow] Left out {len(missing)} "
+                f"page{'s' if len(missing) > 1 else ''} without "
+                f"[bold]{escape(inputs_named)}[/bold], the input of {escape(self.name)}: "
+                + ", ".join(escape(file.name) for file in missing[:5])
+                + (" …" if len(missing) > 5 else ""),
+                soft_wrap=True,
+            )
+        console.print(report.table())
+        console.print(
+            f"[green]✓[/green] mAP50 [bold]{report.map50:.3f}[/bold] · "
+            f"mAP50-95 [bold]{report.map50_95:.3f}[/bold] · "
+            f"precision {report.precision:.3f} · recall {report.recall:.3f} "
+            f"at threshold {report.threshold:g}",
+            soft_wrap=True,
+        )
+
+        def saved(what: str, path: Path) -> None:
+            console.print(
+                f"[green]✓[/green] Saved {what} to {escape(str(path))}", soft_wrap=True
+            )
+
+        if output is not None:
+            report.save_csv(output)
+            saved("the metrics", output)
+        if boxes is not None:
+            save_outcomes_csv(
+                box_outcomes(gold, found, threshold, classes=classes), boxes
+            )
+            saved("every box", boxes)
+        if confusion is not None:
+            matrix = confusion_matrix(gold, found, threshold, classes=classes)
+            console.print(matrix.table())
+            matrix.save_csv(confusion)
+            saved("the confusion matrix", confusion)
+        return report
 
     # --- predicting many images at once ---------------------------------------------
 

@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from collectra.cli import command
 from collectra.types.images import Image, ImageCrop, open_oriented
@@ -12,6 +12,7 @@ from collectra.utils import change_dir
 
 from ...logger import get_logger
 from ..base import Task
+from ..metadata import ModelSetting
 from .base import (
     Batch,
     Epochs,
@@ -41,11 +42,40 @@ class DetectionTrainResult(PositionalFields, BaseModel):
 
 
 class ObjectDetectorDETR(ObjectDetector):
-    """DETR task backed by Hugging Face Transformers."""
+    """Find regions of an image, such as labels, with a DETR model.
 
-    model: Any = None  # a path or a loaded torch module
-    original_model_path: str | Path | None = None
-    batch: int = Field(default=2, ge=1)  # DETR is memory hungry
+    Each output names one kind of region (a class the model was trained on),
+    and every region found becomes an ImageCrop of that output. The model
+    is a DETR checkpoint from Hugging Face Transformers, fine-tuned on the
+    collection's own images; RF-DETR is usually faster and more accurate.
+    """
+
+    example = """\
+label_detector:
+  type: collectra.ObjectDetectorDETR
+  model: label_detector.pt
+  input: specimen_sheet
+  output:
+  - label
+  - barcode
+"""
+
+    model: ModelSetting = Field(
+        default=None,
+        description="The trained model file, or a DETR model's name on Hugging "
+        "Face. Empty uses facebook/detr-resnet-50, a starting point for "
+        "training.",
+    )
+    # Where the model was loaded from, kept by the task as it runs.
+    original_model_path: str | Path | None = Field(
+        default=None, exclude=True, repr=False
+    )
+    batch: int = Field(
+        default=2,
+        ge=1,
+        description="How many images training learns from at once. DETR needs "
+        "a lot of memory, so the default is small.",
+    )
 
     def __init__(
         self,

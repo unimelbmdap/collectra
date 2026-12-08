@@ -23,6 +23,7 @@ from rich.progress import (
 
 from collectra.logger import get_logger
 from ..base import Task
+from ..metadata import Requirement, TaskCategory
 from ..machine_learning.class_names import write_class_names
 from ..machine_learning.training import print_distribution_table
 from collectra.types.images import Image, ImageCrop
@@ -92,6 +93,16 @@ class ClassificationTrainResult(PositionalFields, BaseModel):
 
 class TorchClassifierTask(Task):
     """Shared export, optimization, and metrics for PyTorch classification backends."""
+
+    category = TaskCategory.CLASSIFY
+    requires = (
+        Requirement.install("collectra[ml]"),
+        Requirement.trained_model(
+            "train one in Collectra from images sorted by class, "
+            "using the task's train command"
+        ),
+        Requirement.gpu("training is much faster with a GPU"),
+    )
 
     @staticmethod
     def _select_device(device: str = "") -> str:

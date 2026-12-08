@@ -1,0 +1,3 @@
+title: Find regions without training
+summary: SAM 3 finds regions described in words, such as "a paper label with writing on it", so no model has to be trained. A language model then reads each crop.
+when_to_use: There are no annotated images yet, or a pipeline is needed today; the regions are easy to describe in a few words.

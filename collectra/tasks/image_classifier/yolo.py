@@ -25,6 +25,7 @@ from collectra.logger import get_logger
 from collectra.utils import threading_locked
 from ..machine_learning.training import print_distribution_table, run_training_command
 from ..machine_learning.yolo import YOLOTask, get_yolo_class
+from ..metadata import Requirement, TaskCategory
 from .training import prepare_classification_inputs
 
 if TYPE_CHECKING:
@@ -81,6 +82,35 @@ def _without_number(name: str) -> str:
 
 
 class ImageClassifierYOLO(YOLOTask):
+    """Sort images into classes, such as kinds of label, with a YOLO model.
+
+    Each output names one class. Each image is put in the output of the class
+    it is given, as a Link to the image, so later tasks can take one class
+    only: for example, a different reader for handwritten and printed labels.
+    The model is
+    trained from a pretrained Ultralytics YOLO classifier.
+    """
+
+    category = TaskCategory.CLASSIFY
+    requires = (
+        Requirement.install("collectra[yolo]"),
+        Requirement.trained_model(
+            "train one in Collectra from images sorted by class, "
+            "using the task's train command"
+        ),
+        Requirement.gpu("training is much faster with a GPU"),
+    )
+    example = """\
+label_type_classifier:
+  type: collectra.ImageClassifierYOLO
+  model: label_type_classifier.pt
+  input: label
+  output:
+  - handwritten
+  - printed
+  - typewritten
+"""
+
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 
     _checked_names: list[str] | None = PrivateAttr(default=None)

@@ -6,7 +6,7 @@ import copy
 import json
 import tempfile
 from typing import Annotated, Any
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
@@ -15,6 +15,7 @@ from cappa import Arg
 
 from collectra.cli import command
 from collectra.types.images import Image
+from collectra.tasks.metadata import ModelSetting
 from collectra.types.links import Link
 from collectra.utils import threading_locked
 from ..machine_learning.training import run_training_command
@@ -89,7 +90,32 @@ def _reset_head(model) -> None:
 
 
 class ImageClassifierHuggingFace(TorchClassifierTask):
-    """Fine-tune Transformers image classifiers and return predicted class Links."""
+    """Sort images into classes, such as kinds of label, with a Hugging Face model.
+
+    Each output names one class. Each image is put in the output of the class
+    it is given, as a Link to the image, so later tasks can take one class
+    only: for example, a different reader for handwritten and printed labels.
+    The model is
+    fine-tuned from a pretrained Transformers image classifier (a ViT by
+    default).
+    """
+
+    example = """\
+label_type_classifier:
+  type: collectra.ImageClassifierHuggingFace
+  model: label_type_classifier
+  input: label
+  output:
+  - handwritten
+  - printed
+  - typewritten
+"""
+
+    model: ModelSetting = Field(
+        default="google/vit-base-patch16-224-in21k",
+        description="The trained model folder, or the name of an image "
+        "classifier on Hugging Face to start training from.",
+    )
 
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 

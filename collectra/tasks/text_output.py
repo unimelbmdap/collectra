@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 
 from collectra.tasks.base import Task
 from collectra.types.texts import Text
@@ -23,7 +23,11 @@ class TextOutputTask(Task):
     Subclasses build their outputs with ``self.text_output(...)``.
     """
 
-    output_extension: str | None = None
+    output_extension: str | None = Field(
+        default=None,
+        description="Save each text as a file with this suffix (such as md or "
+        "xml) in the results folder, instead of inside results.yaml.",
+    )
 
     @field_validator("output_extension", mode="before")
     @classmethod

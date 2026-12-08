@@ -1,0 +1,3 @@
+title: Match to a list of known names
+summary: A list of known values (here, genera) is a lookup the language model can search while it reads, so a misspelt or faded name is matched to a real one.
+when_to_use: A field should be one of a known set of values, such as genus names, collectors or place names, kept as a text file with one per line.

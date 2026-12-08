@@ -5,10 +5,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 import importlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from pydantic import Field
 
 from ...logger import get_logger
 from ..base import Task
+from ..metadata import ModelSetting
 
 if TYPE_CHECKING:
     from ultralytics.models import YOLO
@@ -35,8 +38,13 @@ def get_yolo_class():
 class YOLOTask(Task):
     """Base class for tasks backed by an Ultralytics YOLO model."""
 
-    model: Any = ""  # a path or a loaded Ultralytics YOLO model
-    original_model_path: str | Path = ""
+    model: ModelSetting = Field(
+        default="",
+        description="The trained model file, or the name of an Ultralytics "
+        "model (such as yolo11n.pt) to start training from.",
+    )
+    # Where the model was loaded from, kept by the task as it runs.
+    original_model_path: str | Path = Field(default="", exclude=True, repr=False)
 
     def __init__(self, name: str, model: str | Path | YOLO = "", **kwargs) -> None:
         super().__init__(name, model=model, **kwargs)

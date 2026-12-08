@@ -1,0 +1,3 @@
+title: Find the label, then read it
+summary: A trained detector finds each label on a specimen sheet and a language model reads the crop. Reading a crop is cheaper and more accurate than reading the whole sheet.
+when_to_use: The label is a small part of a large image, such as a herbarium sheet, and there are annotated images to train a detector on (or a detector already trained).

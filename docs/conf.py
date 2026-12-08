@@ -41,6 +41,8 @@ extensions = [
     "sphinx.ext.coverage",
     "sphinx.ext.napoleon",
     "sphinx_copybutton",
+    # Task cards (collectra-task, collectra-tasks), built from the code.
+    "collectra.sphinx",
 ]
 
 # Add any paths that contain templates here, relative to this directory.

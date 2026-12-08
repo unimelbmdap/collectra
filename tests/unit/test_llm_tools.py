@@ -474,3 +474,27 @@ def test_a_lookup_can_ask_the_model_to_try_again(tmp_path):
     ):
         assert task.run(note())() == "fine"
     assert "search with fewer words" in str(model.requests[1][-1].parts[-1].content)
+
+
+def test_a_single_tool_named_as_a_string_is_kept_as_its_name(tmp_path):
+    (tmp_path / "genera.txt").write_text("Didymograptus\n")
+    pipeline = Pipeline(
+        "Tools",
+        "tls",
+        "0.1.0",
+        path=str(tmp_path),
+        shared_template="{note}",
+        genera_lookup={"type": "collectra.EntityLookup", "file": "genera.txt"},
+        reader={
+            "type": "collectra.LLM",
+            "model": "m",
+            "template": "shared_template",
+            "input": "note",
+            "output": "answer",
+            "tools": "genera_lookup",
+        },
+    )
+    pipeline.connect()
+    task = pipeline.node_manager.resolve_node("reader").get_task()
+    assert task.tools == ["genera_lookup"]
+    assert task.template == "{note}"  # a shared value is still filled in

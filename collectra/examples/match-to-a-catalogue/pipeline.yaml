@@ -1,0 +1,42 @@
+# Match to a catalogue: the lookup is a table with an id for each row, and
+# the model answers with the id of the row that matches.
+#
+# Two tasks: one reads the name as written (kept as evidence), one finds its
+# record. An answer that is not one of the table's ids is saved as empty, so
+# the result is always a real record or nothing.
+MatchToACatalogue:
+  type: collectra.Pipeline
+  ext: label
+  version: '1.0'
+  description: Read the taxon name from each label and find its catalogue record.
+
+taxa_lookup:
+  type: collectra.EntityLookup
+  # Exported from the collection's database. A .xlsx or .xls file works too.
+  file: taxa.csv
+  # The column that identifies each record.
+  id_column: IRN
+  # How each row reads when the model searches the lookup. Column names are
+  # written in lower case with underscores.
+  card: '{genus} {species} {authority}'
+  description: Taxa in the catalogue, each with its IRN.
+
+name_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: specimen_photo
+  output: taxon_name
+  template: |
+    Give the taxon name on this specimen label exactly as written.
+
+    {specimen_photo}
+
+taxon_irn:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: taxon_name
+  output: taxon_record
+  # The answer must be one of this lookup's ids; it is also searchable.
+  answer_from: taxa_lookup
+  template: |
+    Find the catalogue record of this taxon name: {taxon_name}

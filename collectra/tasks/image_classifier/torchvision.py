@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from collectra.commons import PositionalFields
 from pathlib import Path
@@ -18,6 +18,7 @@ from collectra.types.images import (
     image_channel_count,
     read_tiff_channels,
 )
+from collectra.tasks.metadata import ModelSetting
 from collectra.types.links import Link
 from collectra.utils import threading_locked
 from ..machine_learning.training import run_training_command
@@ -177,7 +178,31 @@ def _ensure_supported_multichannel_architecture(
 
 
 class ImageClassifierTorchvision(TorchClassifierTask):
-    """Train torchvision classifiers and return predicted class Links."""
+    """Sort images into classes, such as kinds of label, with a torchvision model.
+
+    Each output names one class. Each image is put in the output of the class
+    it is given, as a Link to the image, so later tasks can take one class
+    only: for example, a different reader for handwritten and printed labels.
+    The model is
+    trained from a pretrained torchvision network (resnet18 by default).
+    """
+
+    example = """\
+label_type_classifier:
+  type: collectra.ImageClassifierTorchvision
+  model: label_type_classifier.pt
+  input: label
+  output:
+  - handwritten
+  - printed
+  - typewritten
+"""
+
+    model: ModelSetting = Field(
+        default="resnet18",
+        description="The trained model file, or the name of a torchvision "
+        "network to start training from.",
+    )
 
     prepare_training_inputs = staticmethod(prepare_classification_inputs)
 

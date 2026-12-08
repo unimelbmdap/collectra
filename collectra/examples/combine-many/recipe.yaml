@@ -1,0 +1,3 @@
+title: Read many regions at once
+summary: All the annotations found on a sheet go to the language model together, written as annotation+, so it reads them as one and can tell which says what.
+when_to_use: A sheet has several pieces of writing that only make sense together, such as determination slips and notes added over the years.
