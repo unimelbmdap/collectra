@@ -303,6 +303,7 @@ class ObjectDetector(Task):
             str,
             Arg(help="Model checkpoint to evaluate. Omit to use the task's model."),
         ] = "",
+        resolution: RunResolution = None,
         output: Annotated[
             Path | None,
             Arg(help="Save the metrics to this CSV file."),
@@ -382,6 +383,8 @@ class ObjectDetector(Task):
             raise ValueError(f"No pages{where} found in: {', '.join(inputs)}")
         if model:
             self.model = model
+        if resolution is not None:
+            self.resolution = resolution
 
         def box(page: Path, crop: ImageCrop) -> Box:
             # In the coordinates of the file, so crops of crops compare too.

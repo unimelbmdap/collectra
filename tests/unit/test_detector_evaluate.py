@@ -19,6 +19,7 @@ def fresh_script():
     Scripted.FOUND = {}
     Scripted.THRESHOLDS = []
     Scripted.FOLDERS = []
+    Scripted.RESOLUTIONS = []
 
 
 @pytest.fixture
@@ -261,6 +262,23 @@ def test_another_model_can_be_scored(folder, pages):
     assert task.model == "other.pt"
 
 
+def test_it_runs_at_the_models_own_resolution_unless_the_task_sets_one(folder, pages):
+    finder(folder).evaluate([str(pages)])
+    assert set(Scripted.RESOLUTIONS) == {None}
+
+
+def test_it_runs_at_the_tasks_resolution(folder, pages):
+    task = finder(folder)
+    task.resolution = 960  # as if set in pipeline.yaml
+    task.evaluate([str(pages)])
+    assert set(Scripted.RESOLUTIONS) == {960}
+
+
+def test_another_resolution_can_be_scored(folder, pages):
+    finder(folder).evaluate([str(pages)], resolution=640)
+    assert set(Scripted.RESOLUTIONS) == {640}
+
+
 def test_the_model_is_found_from_the_pipelines_folder(folder, pages):
     # As when running: a model's path is relative to the pipeline's folder.
     finder(folder).evaluate([str(pages)])
@@ -325,7 +343,10 @@ def test_the_command_line(folder, pages, tmp_path):
             "test",
             "--output",
             str(output),
+            "--resolution",
+            "512",
         ],
         name="finder",
     )
     assert "label" in output.read_text()
+    assert set(Scripted.RESOLUTIONS) == {512}

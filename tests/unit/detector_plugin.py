@@ -23,12 +23,14 @@ class Scripted(ObjectDetector):
     FOUND: ClassVar[dict[str, list[tuple]]] = {}
     THRESHOLDS: ClassVar[list[float]] = []  # the threshold of each run
     FOLDERS: ClassVar[list[Path]] = []  # the working folder of each model load
+    RESOLUTIONS: ClassVar[list[int | None]] = []  # the image size of each run
 
     def _init_model(self) -> None:
         type(self).FOLDERS.append(Path.cwd())
 
     def run(self, image: Image) -> list[ImageCrop]:
         type(self).THRESHOLDS.append(self.threshold)
+        type(self).RESOLUTIONS.append(self.inference_resolution)
         print("Found some objects in the image.")  # as the real detectors do
         LOGGER.info("0: 640x512 137 tables, 21.5ms")  # as Ultralytics does
         return [
