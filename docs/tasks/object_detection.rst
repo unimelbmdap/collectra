@@ -12,6 +12,7 @@ Use annotated crops with source-image relationships for training.
    object_detection_rfdetr
    object_detection_detr
    object_detection_sam3
+   object_detection_evaluation
 
 Shared settings
 ---------------
@@ -63,5 +64,9 @@ To write your own detector, subclass ``ObjectDetector`` and implement
 images at once also implements ``_predict_batch``, and ``prefetch`` then works
 for it without more code.
 
-All the detectors expose ``run`` and ``train``. To extract crop images or
-evaluate predicted boxes, use the commands on :doc:`../artefacts/image_crop`.
+All the detectors expose ``run``, ``train`` and ``evaluate``. ``evaluate``
+scores a detector against pages marked by hand (mAP50, mAP50-95, precision,
+recall, every box's outcome and a confusion matrix): see
+:doc:`object_detection_evaluation`. To extract crop images, or compare boxes
+already saved in two folders of results, use the commands on
+:doc:`../artefacts/image_crop`.
