@@ -45,6 +45,11 @@ To check results, use list_pages and read_page, and view_image to see an image
 or crop, such as the label a text was read from. Use find_values to look for
 a value, or a kind of error, across all the pages in a folder.
 
+An object detector's evaluation (saved by evaluate --boxes) lists each box as
+a true positive, a false positive or a false negative. filter_evaluation finds
+the ones asked for, such as the false negatives of a class, and
+view_evaluation_box shows one.
+
 edit_value changes a text artefact on a page. Edit only when the image or the
 pipeline's rules show the value is wrong, and give a short, specific reason.
 Every edit is recorded in the page's {EDITS_FILE} with the old value and the

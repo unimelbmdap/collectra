@@ -8,6 +8,9 @@ and kept for ``run``. A backend adds only what is really its own.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import logging
 import platform
 import warnings
 from pathlib import Path
@@ -36,6 +39,27 @@ TrainResolution = Annotated[
     int | None,
     Arg(help="Image size in pixels to train at. Omit to use the task's setting."),
 ]
+
+
+def _relative_to(path: Path, folder: Path) -> str:
+    """``path`` from inside ``folder``, if it is there."""
+    return str(path.relative_to(folder)) if path.is_relative_to(folder) else str(path)
+
+
+@contextlib.contextmanager
+def _quietly():
+    """Hide what a detector prints, and logs below a warning, such as
+    Ultralytics' line for each image: its handler writes to the stdout of when
+    it was made, so only switching logging off hides it. Warnings still show."""
+    kept = logging.root.manager.disable
+    logging.disable(max(kept, logging.INFO))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            yield
+    finally:
+        logging.disable(kept)
+
+
 Threshold = Annotated[
     float | None,
     Arg(
@@ -283,6 +307,21 @@ class ObjectDetector(Task):
             Path | None,
             Arg(help="Save the metrics to this CSV file."),
         ] = None,
+        boxes: Annotated[
+            Path | None,
+            Arg(
+                help="Save every box to this CSV file, one a row, as a true positive, "
+                "a false positive or a false negative, with its page, the marked "
+                "box's id, and the class it was confused with, if any."
+            ),
+        ] = None,
+        confusion: Annotated[
+            Path | None,
+            Arg(
+                help="Show the confusion matrix of which class each marked box was "
+                "found as, and save it to this CSV file."
+            ),
+        ] = None,
     ):
         """Score this detector against pages whose regions were marked by hand:
         mAP50, mAP50-95, precision, recall and F1, overall and for each class.
@@ -291,11 +330,24 @@ class ObjectDetector(Task):
         so that average precision sees every box it could find. Precision and
         recall count only the boxes at the task's threshold (or --threshold),
         as a run keeps them. Every object detector is scored the same way.
+
+        --boxes and --confusion use the same boxes as precision and recall: those
+        at the threshold, matched at IoU 0.5. There are no true negatives in
+        object detection, as the empty background cannot be counted.
         """
+        import sys
+
         from rich.console import Console
         from rich.markup import escape
+        from rich.progress import track
 
-        from collectra.evaluator.detection import Box, detection_metrics
+        from collectra.evaluator.detection import (
+            Box,
+            box_outcomes,
+            confusion_matrix,
+            detection_metrics,
+            save_outcomes_csv,
+        )
         from collectra.types.base import ArtefactNode
         from collectra.utils import change_dir
 
@@ -335,7 +387,9 @@ class ObjectDetector(Task):
             # In the coordinates of the file, so crops of crops compare too.
             half_width, half_height = crop.width_relative / 2, crop.height_relative / 2
             return Box(
-                page=f"{page.name}/{crop.data}",
+                page=str(page),
+                image=_relative_to(Path(crop.data), page),
+                id=crop.id,
                 label=crop.name,
                 x1=crop.x_center - half_width,
                 y1=crop.y_center - half_height,
@@ -344,6 +398,8 @@ class ObjectDetector(Task):
                 confidence=crop.confidence,
             )
 
+        # Fixed to the real output now: the detectors' own messages are hidden below.
+        console = Console(file=sys.stdout)
         gold, found = [], []
         kept_threshold = self.threshold
         self.threshold = self.EVALUATION_THRESHOLD
@@ -353,7 +409,12 @@ class ObjectDetector(Task):
             # As when running: the model's path is relative to the pipeline's folder.
             with change_dir(pipeline.path):
                 self._init_model()
-            for file in files:
+            for file in track(
+                files,
+                description=f"Evaluating {escape(self.name)}",
+                console=console,
+                transient=True,
+            ):
                 images = [
                     image
                     for image in ArtefactNode.batch_process(file, sources)
@@ -368,7 +429,9 @@ class ObjectDetector(Task):
                     if isinstance(crop, ImageCrop) and crop.name in classes
                 ]
                 for image in images:
-                    with change_dir(pipeline.path):
+                    # At the low threshold, a detector's count of what it found
+                    # on each page is long and alarming: the table says it.
+                    with change_dir(pipeline.path), _quietly():
                         crops = self.run(image)
                     found += [box(file, c) for c in crops if c.name in classes]
         finally:
@@ -380,17 +443,12 @@ class ObjectDetector(Task):
                 f"{self.name}, so there is nothing to evaluate it on"
             )
         files = [file for file in files if file not in missing]
-        report = detection_metrics(
-            gold,
-            found,
-            threshold=kept_threshold if threshold is None else threshold,
-            classes=classes,
-        )
+        threshold = kept_threshold if threshold is None else threshold
+        report = detection_metrics(gold, found, threshold=threshold, classes=classes)
         report.pages = len(files)
         report.title = f"{pipeline.name} · {self.name} on {len(files)} pages" + (
             f" ({partition})" if partition else ""
         )
-        console = Console()
         if missing:
             console.print(
                 f"[yellow]![/yellow] Left out {len(missing)} "
@@ -408,11 +466,25 @@ class ObjectDetector(Task):
             f"at threshold {report.threshold:g}",
             soft_wrap=True,
         )
+
+        def saved(what: str, path: Path) -> None:
+            console.print(
+                f"[green]✓[/green] Saved {what} to {escape(str(path))}", soft_wrap=True
+            )
+
         if output is not None:
             report.save_csv(output)
-            console.print(
-                f"[green]✓[/green] Saved to {escape(str(output))}", soft_wrap=True
+            saved("the metrics", output)
+        if boxes is not None:
+            save_outcomes_csv(
+                box_outcomes(gold, found, threshold, classes=classes), boxes
             )
+            saved("every box", boxes)
+        if confusion is not None:
+            matrix = confusion_matrix(gold, found, threshold, classes=classes)
+            console.print(matrix.table())
+            matrix.save_csv(confusion)
+            saved("the confusion matrix", confusion)
         return report
 
     # --- predicting many images at once ---------------------------------------------

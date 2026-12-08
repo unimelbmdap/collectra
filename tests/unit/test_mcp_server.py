@@ -19,6 +19,8 @@ TOOLS = {
     "read_page",
     "view_image",
     "find_values",
+    "filter_evaluation",
+    "view_evaluation_box",
     "edit_value",
     "list_edits",
     "gui_status",
@@ -165,3 +167,16 @@ def test_the_mcp_command_serves_the_pipeline_over_stdio(tmp_path, folder, monkey
     invoke(make_pipeline(tmp_path), ["mcp", str(folder)])
     assert served == [("Described", "stdio")]
     assert built == [[folder]]
+
+
+def test_an_evaluation_is_filtered_and_its_boxes_shown(server, folder):
+    from tests.unit.test_mcp_results import write_evaluation
+
+    evaluation = write_evaluation(folder / "boxes.csv", folder)
+    found = call(
+        server, "filter_evaluation", file=str(evaluation), outcome="FN", label="label"
+    ).structured_content
+    assert found["matches"] == 2 and found["boxes"][0]["marked_id"] == "label-1"
+    shown = call(server, "view_evaluation_box", file=str(evaluation), row=3)
+    image = PILImage.open(io.BytesIO(base64.b64decode(shown.content[0].data)))
+    assert image.size == (200, 100)

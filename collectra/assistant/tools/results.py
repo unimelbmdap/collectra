@@ -60,6 +60,62 @@ class ResultsTools:
         expression if regex is true. An empty pattern gives every value."""
         return self.results.find(folder, artefact, pattern, regex=regex)
 
+    @tool(ToolKind.READ)
+    def filter_evaluation(
+        self,
+        file: str,
+        outcome: str = "",
+        label: str = "",
+        page: str = "",
+        min_confidence: float | None = None,
+        max_confidence: float | None = None,
+        min_iou: float | None = None,
+        max_iou: float | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        confused_with: str = "",
+    ) -> dict[str, Any]:
+        """Filter the boxes of an object detector's evaluation: a CSV file that
+        `evaluate --boxes` saved, one box a row. Give any of: outcome (true
+        positive, false positive or false negative, i.e. a marked box the
+        detector missed; "FN" or "missed" will do), label (the class, such as
+        primary_label), confused_with (the other class, when a box was found
+        as one: for a false negative, the class the detector called it; for a
+        false positive, the class of the marked box it lies on; so "the
+        primary labels found as extra annotations" are the false negatives of
+        primary_label confused with extra_annotation), page (part of the page's
+        name), and ranges of
+        confidence and of iou. iou is how well a true positive fits, or for
+        the others how near the nearest box of the same class came. counts
+        gives how many of each outcome each class has in the whole file. Each
+        box has its row, its page's path and, for a true positive or a false
+        negative, marked_id: the marked artefact, which gui_show can select.
+        A false positive is not on the page: see it with view_evaluation_box."""
+        return self.results.evaluation(
+            file,
+            outcome=outcome,
+            label=label,
+            page=page,
+            min_confidence=min_confidence,
+            max_confidence=max_confidence,
+            min_iou=min_iou,
+            max_iou=max_iou,
+            offset=offset,
+            limit=limit,
+            confused_with=confused_with,
+        )
+
+    @tool(ToolKind.READ)
+    def view_evaluation_box(
+        self, file: str, row: int, margin: float = 0.5
+    ) -> ImageResult:
+        """Show one box of an evaluation (by its row, from filter_evaluation)
+        drawn on its image, with margin (a share of the box's size) around it:
+        green for a true positive, red for a false positive, orange for a
+        marked box the detector missed."""
+        data, format = self.results.evaluation_box(file, row, margin=margin)
+        return ImageResult(data=data, format=format)
+
     @tool(ToolKind.EDIT)
     def edit_value(
         self, page: str, artefact: str, value: str, reason: str

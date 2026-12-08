@@ -16,9 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 from PIL import Image as PILImage
+from PIL import ImageDraw
 
 from collectra.commons.files import CollectraFile
 from collectra.display import DisplayContext
+from collectra.evaluator.detection import read_outcomes_csv
 from collectra.gui.data_display import CollectraGraph
 from collectra.types.base import ArtefactNode
 from collectra.types.images import Image
@@ -31,6 +33,37 @@ if TYPE_CHECKING:
 RESULTS_FILE = "results.yaml"
 EDITS_FILE = "edits.yaml"
 EDITED_BY = "Claude (MCP)"
+
+OUTCOME_COLOURS = {
+    "true positive": (0, 170, 0),
+    "false positive": (230, 0, 0),
+    "false negative": (255, 140, 0),
+}
+# The ways an outcome may be asked for, besides its own name.
+OUTCOME_WORDS = {
+    "tp": "true positive",
+    "hit": "true positive",
+    "found": "true positive",
+    "fp": "false positive",
+    "false alarm": "false positive",
+    "fn": "false negative",
+    "miss": "false negative",
+    "missed": "false negative",
+}
+
+
+def _outcome(said: str) -> str:
+    """The outcome ``said`` means: "false negatives", "FN" and "missed" all
+    mean a false negative."""
+    words = " ".join(said.lower().replace("_", " ").replace("-", " ").split())
+    for word in (words, words.removesuffix("es"), words.removesuffix("s")):
+        if word in OUTCOME_COLOURS:
+            return word
+        if word in OUTCOME_WORDS:
+            return OUTCOME_WORDS[word]
+    raise ValueError(
+        f"{said!r} is not an outcome: they are " + ", ".join(OUTCOME_COLOURS)
+    )
 
 
 class PipelineResults:
@@ -230,6 +263,116 @@ class PipelineResults:
                 collectra_file.save()
             self._record(page, node.label, node_id, old, value, reason)
         return {"changed": True, "id": node_id, "old": old, "new": value}
+
+    # --- an evaluation's boxes ------------------------------------------------------
+
+    def evaluation(
+        self,
+        file: str | Path,
+        outcome: str = "",
+        label: str = "",
+        page: str = "",
+        min_confidence: float | None = None,
+        max_confidence: float | None = None,
+        min_iou: float | None = None,
+        max_iou: float | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        confused_with: str = "",
+    ) -> dict:
+        """The boxes of a detector's evaluation (a file ``evaluate --boxes``
+        saved) that match every filter given, a part at a time, with how many
+        of each outcome each class has in the whole file."""
+        outcomes = read_outcomes_csv(self._allowed(file))
+        wanted = _outcome(outcome) if outcome else None
+
+        def within(value, low, high) -> bool:
+            if low is None and high is None:
+                return True
+            return value is not None and (
+                (low is None or value >= low) and (high is None or value <= high)
+            )
+
+        matches = [
+            (row, item)
+            for row, item in enumerate(outcomes, start=1)
+            if (wanted is None or item.outcome == wanted)
+            and (not label or item.label == label)
+            and (not page or page in Path(item.page).name)
+            and (not confused_with or item.confused_with == confused_with)
+            and within(item.confidence, min_confidence, max_confidence)
+            and within(item.iou, min_iou, max_iou)
+        ]
+        counts: dict[str, dict[str, int]] = {}
+        for item in outcomes:
+            by_outcome = counts.setdefault(item.label, {})
+            by_outcome[item.outcome] = by_outcome.get(item.outcome, 0) + 1
+        part = matches[offset : offset + limit] if limit > 0 else matches[offset:]
+
+        def rounded(value: float | None) -> float | None:
+            return None if value is None else round(value, 3)
+
+        return {
+            "total": len(outcomes),
+            "matches": len(matches),
+            "offset": offset,
+            "counts": counts,
+            "boxes": [
+                {
+                    "row": row,
+                    "page": Path(item.page).name,
+                    "path": item.page,
+                    "image": item.image,
+                    "class": item.label,
+                    "outcome": item.outcome,
+                    "confused_with": item.confused_with,
+                    "confidence": rounded(item.confidence),
+                    "iou": rounded(item.iou),
+                    "marked_id": item.marked_id,
+                    "box": [rounded(v) for v in (item.x1, item.y1, item.x2, item.y2)],
+                }
+                for row, item in part
+            ],
+        }
+
+    def evaluation_box(
+        self, file: str | Path, row: int, margin: float = 0.5
+    ) -> tuple[bytes, str]:
+        """A box of an evaluation, drawn on its image with ``margin`` (a share
+        of its size) around it: green for a true positive, red for a false
+        positive and orange for a false negative (the marked box missed)."""
+        outcomes = read_outcomes_csv(self._allowed(file))
+        if not 1 <= row <= len(outcomes):
+            raise ValueError(
+                f"There is no row {row}: the evaluation has rows 1 to {len(outcomes)}"
+            )
+        item = outcomes[row - 1]
+        page = self._page(item.page)
+        # The box is in the coordinates of the file as it is stored.
+        image = PILImage.open(page / item.image).convert("RGB")
+        width, height = image.size
+        left, top = item.x1 * width, item.y1 * height
+        right, bottom = item.x2 * width, item.y2 * height
+        line = max(3, round(max(width, height) / 300))
+        ImageDraw.Draw(image).rectangle(
+            (round(left), round(top), round(right) - 1, round(bottom) - 1),
+            outline=OUTCOME_COLOURS[item.outcome],
+            width=line,
+        )
+        around_x, around_y = margin * (right - left), margin * (bottom - top)
+        image = image.crop(
+            (
+                max(0, round(left - around_x)),
+                max(0, round(top - around_y)),
+                min(width, round(right + around_x)),
+                min(height, round(bottom + around_y)),
+            )
+        )
+        if max(image.size) > self.MAX_IMAGE_EDGE:
+            image.thumbnail((self.MAX_IMAGE_EDGE, self.MAX_IMAGE_EDGE))
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=95, subsampling=0)
+        return buffer.getvalue(), "jpeg"
 
     def edits(self, page: str | Path) -> list[dict]:
         """The recorded edits of a page, oldest first."""

@@ -106,6 +106,29 @@ def test_a_detector_that_finds_every_box_scores_one(folder, pages, capsys):
     assert "mAP50-95" in printed and "Finder" in printed
 
 
+def test_the_detectors_own_messages_are_not_printed_for_each_page(
+    folder, pages, capsys
+):
+    """At the low threshold they count hundreds of boxes, for every page."""
+    import logging
+
+    from tests.unit.detector_plugin import LOGGER
+
+    handler = LOGGER.handlers[0]
+    handler.setStream(__import__("sys").stdout)  # capsys's, as at import
+    logging.disable(logging.DEBUG)  # someone's own setting, kept
+    try:
+        finder(folder).evaluate([str(pages)])
+        assert logging.root.manager.disable == logging.DEBUG
+    finally:
+        logging.disable(logging.NOTSET)
+    printed = capsys.readouterr().out
+    assert "objects in the image" not in printed and "mAP50" in printed
+    assert "tables" not in printed
+    LOGGER.warning("a warning")  # warnings were never hidden, and logging is back
+    assert "a warning" in capsys.readouterr().out
+
+
 def test_it_runs_with_a_low_threshold_and_puts_the_tasks_back(folder, pages):
     # A box less sure than the task's threshold still counts for mAP.
     Scripted.FOUND = {"b.png": [("label", 0.5, 0.5, 0.4, 0.4, 0.1)]}
@@ -174,6 +197,62 @@ def test_the_metrics_can_be_saved(folder, pages, tmp_path):
     output = tmp_path / "metrics.csv"
     finder(folder).evaluate([str(pages)], output=output)
     assert output.read_text().startswith("class,")
+
+
+def test_each_box_can_be_saved_with_what_happened_to_it(folder, pages, tmp_path):
+    """True positives, false positives and false negatives, one box a row, with
+    the page and the marked box's id, to find them again."""
+    import csv
+
+    Scripted.FOUND = {
+        "a.png": [
+            ("label", 0.3, 0.3, 0.2, 0.2, 0.9),  # found
+            ("stamp", 0.1, 0.9, 0.1, 0.1, 0.8),  # nothing there; the stamp missed
+        ],
+    }
+    boxes = tmp_path / "boxes.csv"
+    finder(folder).evaluate([str(pages)], boxes=boxes)
+    rows = list(csv.DictReader(boxes.open()))
+    seen = {(row["class"], row["outcome"], row["marked_id"]) for row in rows}
+    assert seen == {
+        ("label", "true positive", "label-0"),
+        ("stamp", "false positive", ""),
+        ("stamp", "false negative", "stamp-1"),
+        ("label", "false negative", "label-0"),  # on page b
+    }
+    page_a = (pages / "a.finder").resolve()
+    assert {row["page"] for row in rows} == {
+        str(page_a),
+        str(page_a.parent / "b.finder"),
+    }
+    assert {row["image"] for row in rows} == {"a.png", "b.png"}
+
+
+def test_an_image_outside_its_page_keeps_its_whole_path(folder, tmp_path):
+    from collectra.tasks.object_detection.base import _relative_to
+
+    assert _relative_to(tmp_path / "x.png", tmp_path / "page") == str(
+        tmp_path / "x.png"
+    )
+
+
+def test_the_confusion_matrix_can_be_shown_and_saved(folder, pages, tmp_path, capsys):
+    Scripted.FOUND = {
+        "a.png": [
+            ("stamp", 0.3, 0.3, 0.2, 0.2, 0.9),  # the label, taken for a stamp
+            ("stamp", 0.7, 0.7, 0.1, 0.1, 0.8),
+        ],
+        "b.png": [("label", 0.5, 0.5, 0.4, 0.4, 0.95)],
+    }
+    path = tmp_path / "confusion.csv"
+    finder(folder).evaluate([str(pages)], confusion=path)
+    assert path.read_text().splitlines() == [
+        "marked / found,label,stamp,background",
+        "label,1,1,0",
+        "stamp,0,1,0",
+        "background,0,0,0",
+    ]
+    assert "Confusion matrix" in capsys.readouterr().out
 
 
 def test_another_model_can_be_scored(folder, pages):

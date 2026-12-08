@@ -375,3 +375,141 @@ def test_inputs_given_all_at_once_are_named(tmp_path):
     tasks = {t["name"]: t for t in PipelineResults(pipeline).describe()["tasks"]}
     assert tasks["gatherer"]["inputs"] == ["summary"]
     assert tasks["gatherer"]["inputs_given_as_lists"] == ["summary"]
+
+
+# --- an evaluation's boxes ----------------------------------------------------------
+
+
+def write_evaluation(path, folder):
+    """A detector's evaluation of pages a and b, as ``evaluate --boxes`` saves it."""
+    from collectra.evaluator.detection import BoxOutcome, save_outcomes_csv
+
+    def row(
+        page, label, outcome, confidence, iou, marked_id="", box=(0.25, 0.25), other=""
+    ):
+        x1, y1 = box
+        return BoxOutcome(
+            page=str(folder / f"{page}.dsc"),
+            image=f"{page}.jpg",
+            label=label,
+            outcome=outcome,
+            confused_with=other,
+            confidence=confidence,
+            iou=iou,
+            marked_id=marked_id,
+            x1=x1,
+            y1=y1,
+            x2=x1 + 0.5,
+            y2=y1 + 0.5,
+        )
+
+    save_outcomes_csv(
+        [
+            row("a", "label", "true positive", 0.9, 0.95, "label-0"),
+            row("a", "label", "false negative", None, 0.4, "label-1", other="stamp"),
+            row("a", "stamp", "false positive", 0.6, 0.0, other="label"),
+            row("b", "label", "false negative", None, 0.0, "label-0"),
+            row("b", "label", "false positive", 0.3, 0.45),
+        ],
+        path,
+    )
+    return path
+
+
+@pytest.fixture
+def evaluation(folder):
+    return write_evaluation(folder / "boxes.csv", folder)
+
+
+def test_an_evaluation_is_filtered_by_outcome_and_class(results, evaluation, folder):
+    found = results.evaluation(evaluation, outcome="false negative", label="label")
+    assert found["total"] == 5 and found["matches"] == 2
+    assert [(r["row"], r["page"], r["marked_id"]) for r in found["boxes"]] == [
+        (2, "a.dsc", "label-1"),
+        (4, "b.dsc", "label-0"),
+    ]
+    first = found["boxes"][0]
+    assert first["path"] == str(folder / "a.dsc") and first["image"] == "a.jpg"
+    assert first["confidence"] is None and first["box"] == [0.25, 0.25, 0.75, 0.75]
+    # What the whole file holds, to say how many there are of each.
+    assert found["counts"] == {
+        "label": {"true positive": 1, "false negative": 2, "false positive": 1},
+        "stamp": {"false positive": 1},
+    }
+
+
+@pytest.mark.parametrize(
+    "said", ["false negatives", "FN", "false_negative", "Missed", "misses"]
+)
+def test_an_outcome_can_be_said_in_several_ways(results, evaluation, said):
+    assert results.evaluation(evaluation, outcome=said)["matches"] == 2
+
+
+def test_an_unknown_outcome_says_what_there_are(results, evaluation):
+    with pytest.raises(ValueError, match="true positive, false positive"):
+        results.evaluation(evaluation, outcome="true negative")
+
+
+def test_an_evaluation_is_filtered_by_page_confidence_and_overlap(results, evaluation):
+    assert results.evaluation(evaluation, page="b.dsc")["matches"] == 2
+    sure = results.evaluation(evaluation, min_confidence=0.5, max_confidence=0.8)
+    assert [r["row"] for r in sure["boxes"]] == [3]
+    near = results.evaluation(evaluation, min_iou=0.3, max_iou=0.5)
+    assert [r["row"] for r in near["boxes"]] == [2, 5]  # near misses
+
+
+def test_an_evaluation_is_read_a_part_at_a_time(results, evaluation):
+    part = results.evaluation(evaluation, offset=1, limit=2)
+    assert part["matches"] == 5 and [r["row"] for r in part["boxes"]] == [2, 3]
+    assert len(results.evaluation(evaluation, limit=0)["boxes"]) == 5
+
+
+def test_a_file_that_is_not_an_evaluation_is_refused(results, folder):
+    other = folder / "other.csv"
+    other.write_text("name,value\na,1\n")
+    with pytest.raises(ValueError, match="evaluate --boxes"):
+        results.evaluation(other)
+    with pytest.raises(FileNotFoundError):
+        results.evaluation(folder / "missing.csv")
+
+
+def test_an_evaluation_outside_the_allowed_folders_is_refused(tmp_path, folder):
+    evaluation = write_evaluation(tmp_path / "boxes.csv", folder)
+    allowed = PipelineResults(make_pipeline(tmp_path), roots=[folder])
+    with pytest.raises(PermissionError):
+        allowed.evaluation(evaluation)
+
+
+def test_a_box_of_an_evaluation_is_shown_where_it_is(results, evaluation):
+    data, format = results.evaluation_box(evaluation, 3)
+    assert format == "jpeg"
+    image = PILImage.open(io.BytesIO(data))
+    # The box (100 x 50 of the 200 x 100 page), with half its size around it.
+    assert image.size == (200, 100)
+    red, green, blue = image.getpixel((50, 50))  # its left edge: a false positive
+    assert red > 200 and green < 80 and blue < 80
+    data, _ = results.evaluation_box(evaluation, 1, margin=0.1)
+    image = PILImage.open(io.BytesIO(data))
+    assert image.size == (120, 60)
+    red, green, blue = image.getpixel((10, 30))  # a true positive
+    assert green > 100 and red < 80
+
+
+def test_a_row_that_is_not_in_the_evaluation_is_refused(results, evaluation):
+    with pytest.raises(ValueError, match="rows 1 to 5"):
+        results.evaluation_box(evaluation, 6)
+
+
+def test_a_large_box_is_made_smaller(results, evaluation, monkeypatch):
+    monkeypatch.setattr(PipelineResults, "MAX_IMAGE_EDGE", 50)
+    data, _ = results.evaluation_box(evaluation, 3)
+    assert max(PILImage.open(io.BytesIO(data)).size) == 50
+
+
+def test_an_evaluation_is_filtered_by_the_class_a_box_was_confused_with(
+    results, evaluation
+):
+    """The labels found as stamps: the missed labels confused with a stamp."""
+    found = results.evaluation(evaluation, label="label", confused_with="stamp")
+    assert [(r["row"], r["confused_with"]) for r in found["boxes"]] == [(2, "stamp")]
+    assert found["boxes"][0]["outcome"] == "false negative"
