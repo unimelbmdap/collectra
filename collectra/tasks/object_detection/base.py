@@ -62,8 +62,9 @@ def _quietly():
 
 
 def report_detections(image: Image, detections: list[ImageCrop]) -> None:
-    """Say in one line what was found in ``image``: each class with its count,
-    and the range of confidences when the model gives them."""
+    """Say what was found in ``image``: its file name on one line, then under
+    it each class with its count, and the range of confidences when the model
+    gives them."""
     from collections import Counter
 
     from rich.console import Console
@@ -74,11 +75,11 @@ def report_detections(image: Image, detections: list[ImageCrop]) -> None:
     if not detections:
         line.append("! ", style="yellow")
         line.append(name, style="bold")
-        line.append("  no objects found", style="yellow")
+        line.append("\n  no objects found", style="yellow")
     else:
         line.append("✓ ", style="green")
         line.append(name, style="bold")
-        line.append("  ")
+        line.append("\n  ")  # the results go under the file name
         counts = Counter(crop.name for crop in detections)
         for index, (label, count) in enumerate(counts.most_common()):
             if index:
