@@ -19,6 +19,7 @@ def clean_note(note: str) -> str:
 
 def _append(folder: Path, lines: list[str]) -> None:
     """Append lines to the log; raises OSError if it cannot be written."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
     with open(folder / LOG_NAME, "a", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
 

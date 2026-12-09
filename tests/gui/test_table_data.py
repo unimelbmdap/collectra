@@ -224,6 +224,20 @@ class TestExportTableCsv:
             ["b.collectra", "Beta", ""],
         ]
 
+    def test_writes_into_a_missing_folder(
+        self, backend_with_extension, tmp_path, monkeypatch
+    ):
+        backend = backend_with_extension
+        backend._collectra_folders = [make_page(tmp_path, "a", {"title": ["A"]})]
+        monkeypatch.setattr(backend, "_text_artefact_labels", lambda: ["title"])
+        target = tmp_path / "missing" / "nested" / "out.csv"
+        backend._window = type(
+            "W", (), {"create_file_dialog": lambda self, **k: str(target)}
+        )()
+
+        assert backend.export_table_csv()["success"] is True
+        assert target.is_file()
+
     def test_cancelled_dialog_writes_nothing(
         self, backend_with_extension, tmp_path, monkeypatch
     ):

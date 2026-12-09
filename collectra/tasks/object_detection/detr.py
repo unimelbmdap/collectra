@@ -20,6 +20,7 @@ from .base import (
     ObjectDetector,
     TrainResolution,
     WeightDecay,
+    report_detections,
 )
 from collectra.utils import threading_locked
 from ..machine_learning.training import (
@@ -271,7 +272,7 @@ label_detector:
                 )
             )
 
-        print(f"Found {len(detections)} objects in the image.")
+        report_detections(image, detections)
         return self._orient_crops(detections)
 
     def _prepare_params(self, **kwargs) -> dict:

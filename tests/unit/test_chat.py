@@ -414,3 +414,18 @@ def test_a_turn_that_cannot_be_saved_still_ends(tmp_path, labels, monkeypatch):
     chat.wait(timeout=10)
     assert chat.poll(0)["state"] == "idle"
     assert "the disk is full" in events(chat, "error")[0]["message"]
+
+
+def test_an_opened_conversation_is_saved_if_its_folder_has_gone(tmp_path, labels):
+    import shutil
+
+    chat = make_chat(tmp_path, script(["First."]), labels)
+    chat.send("one")
+    chat.wait()
+    [saved] = (tmp_path / "chats").glob("*.json")
+    again = make_chat(tmp_path, script(["Second."]), labels)
+    again.open(saved)
+    shutil.rmtree(tmp_path / "chats")
+    again.send("two")
+    again.wait()
+    assert saved.exists()

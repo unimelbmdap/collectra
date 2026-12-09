@@ -232,6 +232,7 @@ class EnsembleProcessor:
         ):
             self._reset_nodes()
             self.ensemble_single_file(filename, source_paths, layers, output_folder)
+        output_folder.mkdir(parents=True, exist_ok=True)
         with open(output_folder / "linkage.yml", "w") as f:
             yaml.dump(file_linkage, f, sort_keys=False)
 
@@ -614,6 +615,7 @@ class EnsembleProcessor:
             # Copy artifact files
             if item.is_file():
                 dest_file = dest_path / item.name
+                dest_file.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, dest_file)
 
     def _reset_nodes(self) -> None:

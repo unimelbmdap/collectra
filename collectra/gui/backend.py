@@ -2470,6 +2470,7 @@ class GUIBackend(ChatAPI):
                 path = path.with_suffix(".csv")
             columns = table["columns"]
             headers = headers or {}
+            path.parent.mkdir(parents=True, exist_ok=True)
             # utf-8-sig so that Excel reads non-ASCII text correctly
             with open(path, "w", encoding="utf-8-sig", newline="") as handle:
                 writer = csv.writer(handle)

@@ -22,6 +22,7 @@ from .base import (
     Threshold,
     TrainResolution,
     WeightDecay,
+    report_detections,
 )
 from collectra.types.images import (
     Image,
@@ -239,6 +240,7 @@ label_detector:
         detections: list[ImageCrop] = []
 
         if results.boxes is None or len(results.boxes) == 0:
+            report_detections(image, detections)
             return detections
 
         coordinates = results.boxes.xywhn.clone()
@@ -271,9 +273,7 @@ label_detector:
             counts[name] += 1
             detections.append(image_crop)
 
-        print(f"Found {len(detections)} objects in the image:")
-        for name, count in counts.items():
-            print(f"\t{name}: {count}")
+        report_detections(image, detections)
         return self._orient_crops(detections)
 
     def _tiff_pixels(self, image: Image):
@@ -311,7 +311,8 @@ label_detector:
 
     def _predict(self, images: list[Image], imgsz: int | None) -> list[Results]:
         """Run the model over ``images`` together, returning one result each."""
-        inference_kwargs = {"iou": self.iou, "conf": self.threshold}
+        # Ultralytics' own line for each image is replaced by report_detections.
+        inference_kwargs = {"iou": self.iou, "conf": self.threshold, "verbose": False}
         if imgsz is not None:
             inference_kwargs["imgsz"] = imgsz
 

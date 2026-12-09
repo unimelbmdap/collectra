@@ -226,6 +226,7 @@ class DetectionReport(BaseModel):
 
     def save_csv(self, path: Path) -> None:
         rows = self.rows()
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
             writer.writeheader()
@@ -406,6 +407,7 @@ def box_outcomes(
 def save_outcomes_csv(outcomes: list[BoxOutcome], path: Path) -> None:
     """Save the outcomes, one box a row, with ``class`` for the label."""
     names = ["class" if name == "label" else name for name in BoxOutcome.model_fields]
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(names)
@@ -466,6 +468,7 @@ class ConfusionMatrix(BaseModel):
         return table
 
     def save_csv(self, path: Path) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(["marked / found", *self.labels])

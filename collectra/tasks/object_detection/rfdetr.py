@@ -19,6 +19,7 @@ from .base import (
     Threshold,
     TrainResolution,
     WeightDecay,
+    report_detections,
 )
 from collectra.types.images import (
     Image,
@@ -467,7 +468,7 @@ label_detector:
                 )
             )
 
-        print(f"Found {len(results)} objects in the image.")
+        report_detections(image, results)
         return self._orient_crops(results)
 
     def _prepare_params(self, **kwargs) -> dict:

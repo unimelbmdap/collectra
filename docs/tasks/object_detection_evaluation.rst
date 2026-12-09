@@ -65,6 +65,10 @@ Options
      - Evaluate this checkpoint instead of the task's ``model``, for example a
        newly trained one. A relative path is found from the pipeline's folder,
        as when running.
+   * - ``--resolution PIXELS``
+     - Run the detector at this image size. Omit it to use the task's
+       ``resolution`` if the pipeline sets one, or else the size the model was
+       trained at, as when running. SAM 3 always uses its own size.
    * - ``--output FILE.csv``
      - Save the table of metrics: an ``all`` row, then one row per class.
    * - ``--boxes FILE.csv``

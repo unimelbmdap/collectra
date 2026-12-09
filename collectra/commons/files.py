@@ -108,6 +108,7 @@ class CollectraFile(pydantic.BaseModel):
         assets = copy.deepcopy(self.assets)
         data = self.model_dump()
         try:
+            collectra_file_path.mkdir(parents=True, exist_ok=True)
             for asset_name, asset_path in assets.items():
                 if not asset_path.exists():
                     raise FileNotFoundError(f"Asset file {asset_path} not found.")

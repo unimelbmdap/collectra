@@ -60,6 +60,43 @@ def _quietly():
         logging.disable(kept)
 
 
+def report_detections(image: Image, detections: list[ImageCrop]) -> None:
+    """Say in one line what was found in ``image``: each class with its count,
+    and the range of confidences when the model gives them."""
+    from collections import Counter
+
+    from rich.console import Console
+    from rich.text import Text
+
+    line = Text()
+    name = Path(str(image.get_path())).name
+    if not detections:
+        line.append("! ", style="yellow")
+        line.append(name, style="bold")
+        line.append("  no objects found", style="yellow")
+    else:
+        line.append("✓ ", style="green")
+        line.append(name, style="bold")
+        line.append("  ")
+        counts = Counter(crop.name for crop in detections)
+        for index, (label, count) in enumerate(counts.most_common()):
+            if index:
+                line.append(", ")
+            line.append(str(count), style="bold cyan")
+            line.append(f" {label}")
+        confidences = [
+            crop.confidence for crop in detections if crop.confidence is not None
+        ]
+        if confidences:
+            line.append(
+                f"  · confidence {min(confidences):.2f}–{max(confidences):.2f}",
+                style="dim",
+            )
+    # Made when printing, so it writes to the stdout of the moment, which a
+    # live progress bar or ``_quietly`` may have redirected.
+    Console(soft_wrap=True).print(line)
+
+
 Threshold = Annotated[
     float | None,
     Arg(

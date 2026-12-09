@@ -351,7 +351,6 @@ class Chat:
 
     def _save(self):
         if self.path is None:
-            self.folder.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
             self.path = self.folder / f"{stamp}.json"
         saved = {
@@ -361,4 +360,5 @@ class Chat:
             ),
             "events": self._events,
         }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(saved, indent=1))

@@ -30,4 +30,6 @@ def read_class_names(checkpoint: Path) -> list[str] | None:
 
 def write_class_names(path: Path, classes: list[str]) -> None:
     """Save the class names, in order, as YAML."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({"classes": list(classes)}, sort_keys=False))

@@ -193,6 +193,7 @@ class Sam3Backend:
             masks=masks,
         )
         config_path = output / "sam3-training.yaml"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
             yaml.safe_dump(config, sort_keys=False), encoding="utf-8"
         )
@@ -480,6 +481,7 @@ specimen_outliner:
             started=started,
         )
         destination = self.pipeline.path / f"{self.name}-{uuid.uuid4().hex[:8]}.pt"
+        destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(checkpoint, destination)
         self.model = destination
         self._processor = None

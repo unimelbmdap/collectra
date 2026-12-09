@@ -307,6 +307,7 @@ def remove_exif(image_path: Path, save_path: Path):
         save_path (Path): Path to save the image without EXIF data.
     """
     image_path, save_path = Path(image_path), Path(save_path)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
     if image_path.suffix.lower() in {".tif", ".tiff"}:
         if image_path.resolve() != save_path.resolve():
             shutil.copy2(image_path, save_path)
@@ -431,7 +432,9 @@ def search(
     if not new:
         new_ids = list(set(selected_ids + new_ids))
     if output:
-        Path(output).write_text("\n".join(new_ids))
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("\n".join(new_ids))
     return new_ids
 
 
@@ -478,6 +481,7 @@ def write_yaml(data, filepath: Path | str):
     """
     filepath = Path(filepath)
     partial = filepath.with_name(f".{filepath.name}.partial")
+    filepath.parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(partial, "w") as f:
             for file_key, data_item in data.items():

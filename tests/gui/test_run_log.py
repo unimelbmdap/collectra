@@ -86,8 +86,10 @@ def test_non_ascii_note_round_trips(tmp_path):
 
 
 def test_unwritable_folder_raises_oserror(tmp_path):
+    blocker = tmp_path / "a-file"
+    blocker.write_text("not a folder")
     with pytest.raises(OSError):
-        begin(tmp_path / "missing" / "deeper")
+        begin(blocker / "deeper")
 
 
 def test_finish_entry_lines_and_summary(tmp_path):
@@ -138,8 +140,10 @@ def test_cancelled_detail_is_kept(tmp_path):
 
 
 def test_finish_entry_unwritable_raises(tmp_path):
+    blocker = tmp_path / "nope"
+    blocker.write_text("not a folder")
     with pytest.raises(OSError):
-        finish_entry(tmp_path / "nope", RunReport([]), 1)
+        finish_entry(blocker, RunReport([]), 1)
 
 
 def test_rerun_that_produced_nothing_says_it_kept_the_output(tmp_path):
@@ -169,3 +173,9 @@ def test_plan_warnings_go_in_the_started_block(tmp_path):
 def test_no_warning_line_without_warnings(tmp_path):
     begin(tmp_path)
     assert "warning" not in (tmp_path / LOG_NAME).read_text(encoding="utf-8")
+
+
+def test_the_log_is_written_into_a_missing_folder(tmp_path):
+    folder = tmp_path / "missing" / "nested"
+    begin(folder)
+    assert (folder / LOG_NAME).is_file()

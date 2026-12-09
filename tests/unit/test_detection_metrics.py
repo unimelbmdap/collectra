@@ -260,3 +260,13 @@ def test_a_file_saved_before_confused_with_is_still_read(tmp_path):
     )
     [outcome] = read_outcomes_csv(path)
     assert outcome.confused_with == "" and outcome.confidence is None
+
+
+def test_the_csv_files_are_saved_into_a_missing_folder(tmp_path):
+    gold = [box("label", 0, 0, 1, 1)]
+    predicted = [box("label", 0, 0, 1, 1, 0.9)]
+    folder = tmp_path / "missing" / "nested"
+    detection_metrics(gold, predicted, threshold=0.25).save_csv(folder / "m.csv")
+    save_outcomes_csv(box_outcomes(gold, predicted, threshold=0.25), folder / "b.csv")
+    confusion_matrix(gold, predicted, threshold=0.25).save_csv(folder / "c.csv")
+    assert all((folder / name).is_file() for name in ("m.csv", "b.csv", "c.csv"))

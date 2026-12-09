@@ -418,6 +418,7 @@ specimen_outliner:
                 f"RF-DETR training produced no checkpoint at {checkpoint}"
             )
         destination = self.pipeline.path / f"{self.name}-{uuid.uuid4().hex[:8]}.pt"
+        destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(checkpoint, destination)
         self.model, self._predictor = destination, None
         self.pipeline.data[self.name]["model"] = destination.name

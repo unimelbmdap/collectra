@@ -564,6 +564,8 @@ class ImageCrop(Image):
         im = self.source_parent.pil() if self.source_parent else self.pil()
         if path is None:
             raise ValueError("Path must be provided to save the cropped image.")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
         im.save(path)
 
     @property

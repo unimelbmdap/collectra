@@ -120,14 +120,16 @@ class PreviousOutputs:
 class RunProgress:
     """One overall bar for a multi-file run, with the file it is up to."""
 
-    def __init__(self, progress, label: str, total: int):
+    def __init__(self, progress, label: str, total: int, names=()):
         self.progress = progress
         self.label = label
-        self.task = progress.add_task(escape(label), total=total)
+        self.names = set(names)  # the tasks the label names
+        self.task = progress.add_task(f"[bold]{escape(label)}[/bold]", total=total)
 
     def status(self, text: str) -> None:
         self.progress.update(
-            self.task, description=f"{escape(self.label)} · {escape(text)}"
+            self.task,
+            description=f"[bold]{escape(self.label)}[/bold] [dim]·[/dim] {escape(text)}",
         )
 
     def file_done(self) -> None:
@@ -814,8 +816,9 @@ class Pipeline(LenientAttributes, BaseModel):
         )
         with overall if overall is not None else nullcontext():
             if overall is not None:
-                label = ", ".join(node.name for node in starting_nodes) or self.name
-                self._run_progress = RunProgress(overall, label, len(files))
+                names = [node.name for node in starting_nodes]
+                label = ", ".join(names) or self.name
+                self._run_progress = RunProgress(overall, label, len(files), names)
             try:
                 for start in range(0, len(files), batch_size):
                     chunk = files[start : start + batch_size]
@@ -898,10 +901,12 @@ class Pipeline(LenientAttributes, BaseModel):
         )
         if names:
             count = len(stage)
-            self._run_progress.status(
-                f"waiting on batch of {count} file{'s' if count != 1 else ''} "
-                f"({', '.join(names)})"
-            )
+            text = f"running batch of {count} file{'s' if count != 1 else ''}"
+            # The bar's label already names the tasks being run.
+            others = [name for name in names if name not in self._run_progress.names]
+            if others:
+                text += f" for {', '.join(others)}"
+            self._run_progress.status(text)
 
     def _task_nodes_by_name(self, tasks: dict[str, Task]) -> list[TaskNode]:
         return [self.node_manager.resolve_node(name) for name in tasks]

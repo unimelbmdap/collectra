@@ -795,6 +795,7 @@ def _now() -> str:
 
 def _write_atomically(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` so it is never left half written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:

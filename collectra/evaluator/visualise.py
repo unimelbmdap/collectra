@@ -159,6 +159,7 @@ def generate_evaluation_html(report: EvaluationReport, output_path: Path) -> Non
     data_types = [dt for dt in report.aggregate if dt not in _EXCLUDED_TYPES]
 
     if not data_types:
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         Path(output_path).write_text(
             "<html><body><p>No evaluation data available.</p></body></html>",
             encoding="utf-8",

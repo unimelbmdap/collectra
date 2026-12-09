@@ -5,6 +5,7 @@
 - **Test-first:** Always write the tests first, then write the code that makes them pass.
 - **Coverage:** Keep test coverage at 100%. Measure with `coverage run -m pytest ; coverage report`.
 - **Formatting:** Format all Python code with [black](https://black.readthedocs.io/).
+- **Make parent directories before writing:** Whenever code writes to a path (a file it opens for writing, saves, copies or moves to), first call `path.parent.mkdir(parents=True, exist_ok=True)`, so a destination in a folder that does not exist yet just works. Test it: write to a path under a `tmp_path` subfolder that does not exist and check the file is there afterwards.
 
 ## Terminal output
 

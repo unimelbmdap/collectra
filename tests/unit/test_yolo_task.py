@@ -117,7 +117,7 @@ def test_run_yolo(
         image = image.make_crop(0.5, 0.5, 0.5, 0.5)
     detections = task.run(image, model=model, resolution=imgsz)
 
-    expected_kwargs = {"iou": 0.7, "conf": 0.25}
+    expected_kwargs = {"iou": 0.7, "conf": 0.25, "verbose": False}
     if expected_imgsz is not None:
         expected_kwargs["imgsz"] = expected_imgsz
     assert inference_calls == [expected_kwargs]
@@ -221,3 +221,44 @@ def test_run_yolo_orients_the_chosen_classes(image, monkeypatch):
         name="label-detector", model="configured.pt", output=["human"], orient=["human"]
     )
     assert task.run(image)[0].orientation == Orientation.WEST
+
+
+def install_inference(monkeypatch, boxes):
+    fake_ops = ModuleType("torchvision.ops")
+    fake_ops.batched_nms = lambda *args, **kwargs: []
+    monkeypatch.setitem(sys.modules, "torchvision.ops", fake_ops)
+
+    class LoadingModel(FakeInferenceModel):
+        def __init__(self, path):
+            pass
+
+        def __call__(self, *args, **kwargs):
+            return [SimpleNamespace(boxes=boxes, names={0: "human"})]
+
+    fake_models = ModuleType("ultralytics.models")
+    fake_models.YOLO = LoadingModel
+    monkeypatch.setitem(sys.modules, "ultralytics.models", fake_models)
+
+
+class NoBoxes(Boxes):
+    xywhn = Coordinates([])
+    cls = []
+    conf = []
+
+    def __len__(self):
+        return 0
+
+
+def test_run_yolo_says_what_it_found_in_one_line(image, monkeypatch, capsys):
+    install_inference(monkeypatch, Boxes())
+    ObjectDetectorYOLO(name="label-detector", model="configured.pt").run(image)
+    printed = capsys.readouterr().out
+    assert "1 human" in printed and image.get_path().name in printed
+    assert "Found" not in printed
+
+
+def test_run_yolo_flags_an_image_with_nothing_found(image, monkeypatch, capsys):
+    install_inference(monkeypatch, NoBoxes())
+    task = ObjectDetectorYOLO(name="label-detector", model="configured.pt")
+    assert task.run(image) == []
+    assert "no objects" in capsys.readouterr().out

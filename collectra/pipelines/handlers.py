@@ -93,6 +93,7 @@ class DataHandler(BaseModel):
         """
         pipeline_yaml = tmp_dir / "pipeline.yaml"
         data = self.pipeline.get_config()
+        pipeline_yaml.parent.mkdir(parents=True, exist_ok=True)
         with open(pipeline_yaml, "w") as f:
             for key in data:
                 f.write(
@@ -141,6 +142,7 @@ class DirectoryHandler(DataHandler):
             tmp_dir (Path): Temporary directory to save artifacts to.
         """
         old_models: dict[str, Path] = dict()
+        tmp_dir.mkdir(parents=True, exist_ok=True)
         for task_item in self.pipeline.tasks:
             if not self.has_model(task_item):
                 continue
@@ -203,6 +205,7 @@ class ZipHandler(DataHandler):
             tmp_dir = Path(tmpdirname)
             self._save_artifacts(tmp_dir)
             self._save_config(tmp_dir)
+            Path(self.pipeline.out_dir).parent.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(
                 f"{self.pipeline.out_dir}", "w", zipfile.ZIP_DEFLATED, allowZip64=True
             ) as zipf:
@@ -231,6 +234,7 @@ class ZipHandler(DataHandler):
         """
         if not self.pipeline.out_dir:
             raise ValueError("Output directory is not specified.")
+        tmp_dir.mkdir(parents=True, exist_ok=True)
         for task_item in self.pipeline.tasks:
             if not self.has_model(task_item):
                 continue

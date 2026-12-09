@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 from tests.unit.test_pipeline_stages import Describe, build, files  # noqa: F401
 
@@ -72,10 +73,52 @@ def test_it_says_which_file_it_is_up_to(tmp_path, files, progress):
     assert all("first" in d or "second" in d for d in bar.descriptions)
 
 
+def plain(description: str) -> str:
+    return Text.from_markup(description).plain
+
+
 def test_the_label_names_the_task_being_run(tmp_path, files, progress):
     build(tmp_path, batch_size=1).run("first", single=True, files=files)
     (bar,) = progress.instances
-    assert all(d.startswith("first") for d in bar.descriptions)
+    assert all(plain(d).startswith("first") for d in bar.descriptions)
+
+
+def test_the_label_is_bold(tmp_path, files, progress):
+    build(tmp_path, batch_size=1).run("first", single=True, files=files)
+    (bar,) = progress.instances
+    spans = Text.from_markup(bar.descriptions[-1]).spans
+    assert any(s.style == "bold" and (s.start, s.end) == (0, 5) for s in spans)
+
+
+def test_a_batch_of_the_task_named_in_the_label_does_not_name_it_again(
+    tmp_path, files, progress
+):
+    from collectra.pipelines.base import RunProgress
+
+    pipeline = build(tmp_path, batch_size=2)
+    pipeline._ensure_workflow_connected()
+    second = pipeline.node_manager.resolve_node("second")
+    bar = progress()
+    pipeline._run_progress = RunProgress(bar, "second", 2, ["second"])
+    pipeline._announce_batch([(files[0], [second]), (files[1], [second])])
+    shown = plain(bar.descriptions[-1])
+    assert shown == "second · running batch of 2 files"
+
+
+def test_a_batch_of_a_later_task_names_it(tmp_path, files, progress):
+    build(tmp_path, batch_size=2).run(files=files)
+    (bar,) = progress.instances
+    later = [plain(d) for d in bar.descriptions if "batch" in d and "second" in d]
+    assert later and all("first" not in d.split("·")[1] for d in later)
+
+
+def test_brackets_in_file_names_are_shown_as_typed(tmp_path, progress):
+    from collectra.pipelines.base import RunProgress
+
+    bar = progress()
+    run = RunProgress(bar, "[x] task", 1)
+    run.status("[draft] a.jpg")
+    assert plain(bar.descriptions[-1]) == "[x] task · [draft] a.jpg"
 
 
 def test_waiting_on_a_batch_is_visible(tmp_path, files, progress):

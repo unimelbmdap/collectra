@@ -214,6 +214,7 @@ def save_training_result(task, results, *, log: str, **kwargs) -> None:
     if best_model_path.name == current_model:
         return
     new_model_path = f"{task.name}-{Path(log).name}.pt"
+    Path(new_model_path).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(best_model_path, new_model_path)
     pipeline.data[task.name]["model"] = new_model_path
     classes = read_class_names(best_model_path)
