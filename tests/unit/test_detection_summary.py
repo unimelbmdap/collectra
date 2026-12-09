@@ -26,7 +26,7 @@ def test_it_names_the_file_and_counts_each_class(capsys):
     assert "Found" not in printed
     first, second = printed.splitlines()
     assert first == "✓ slide_01.jpg"
-    assert second == "  2 Palynomorph, 1 Spore  · confidence 0.41–0.93"
+    assert second == "    2 Palynomorph, 1 Spore  · confidence 0.41–0.93"
 
 
 def test_confidence_is_left_out_when_the_model_gives_none(capsys):
@@ -38,7 +38,7 @@ def test_confidence_is_left_out_when_the_model_gives_none(capsys):
 def test_an_image_with_nothing_found_is_flagged(capsys):
     report_detections(image("empty.jpg"), [])
     printed = capsys.readouterr().out
-    assert printed.splitlines() == ["! empty.jpg", "  no objects found"]
+    assert printed.splitlines() == ["! empty.jpg", "    No objects found"]
 
 
 def test_brackets_in_names_print_as_typed(capsys):

@@ -901,7 +901,7 @@ class Pipeline(LenientAttributes, BaseModel):
         )
         if names:
             count = len(stage)
-            text = f"running batch of {count} file{'s' if count != 1 else ''}"
+            text = f"Running batch of {count} file{'s' if count != 1 else ''}"
             # The bar's label already names the tasks being run.
             others = [name for name in names if name not in self._run_progress.names]
             if others:

@@ -61,6 +61,9 @@ def _quietly():
         logging.disable(kept)
 
 
+RESULT_INDENT = " " * 4  # of the line of results under each file name
+
+
 def report_detections(image: Image, detections: list[ImageCrop]) -> None:
     """Say what was found in ``image``: its file name on one line, then under
     it each class with its count, and the range of confidences when the model
@@ -75,11 +78,11 @@ def report_detections(image: Image, detections: list[ImageCrop]) -> None:
     if not detections:
         line.append("! ", style="yellow")
         line.append(name, style="bold")
-        line.append("\n  no objects found", style="yellow")
+        line.append(f"\n{RESULT_INDENT}No objects found", style="yellow")
     else:
         line.append("✓ ", style="green")
         line.append(name, style="bold")
-        line.append("\n  ")  # the results go under the file name
+        line.append(f"\n{RESULT_INDENT}")  # the results go under the file name
         counts = Counter(crop.name for crop in detections)
         for index, (label, count) in enumerate(counts.most_common()):
             if index:

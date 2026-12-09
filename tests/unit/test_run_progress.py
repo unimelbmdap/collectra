@@ -102,7 +102,7 @@ def test_a_batch_of_the_task_named_in_the_label_does_not_name_it_again(
     pipeline._run_progress = RunProgress(bar, "second", 2, ["second"])
     pipeline._announce_batch([(files[0], [second]), (files[1], [second])])
     shown = plain(bar.descriptions[-1])
-    assert shown == "second · running batch of 2 files"
+    assert shown == "second · Running batch of 2 files"
 
 
 def test_a_batch_of_a_later_task_names_it(tmp_path, files, progress):

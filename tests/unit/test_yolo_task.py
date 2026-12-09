@@ -261,4 +261,4 @@ def test_run_yolo_flags_an_image_with_nothing_found(image, monkeypatch, capsys):
     install_inference(monkeypatch, NoBoxes())
     task = ObjectDetectorYOLO(name="label-detector", model="configured.pt")
     assert task.run(image) == []
-    assert "no objects" in capsys.readouterr().out
+    assert "No objects found" in capsys.readouterr().out
