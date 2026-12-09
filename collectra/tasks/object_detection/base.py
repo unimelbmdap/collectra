@@ -12,6 +12,7 @@ import contextlib
 import io
 import logging
 import platform
+import sys
 import warnings
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
@@ -92,9 +93,13 @@ def report_detections(image: Image, detections: list[ImageCrop]) -> None:
                 f"  · confidence {min(confidences):.2f}–{max(confidences):.2f}",
                 style="dim",
             )
-    # Made when printing, so it writes to the stdout of the moment, which a
-    # live progress bar or ``_quietly`` may have redirected.
-    Console(soft_wrap=True).print(line)
+    # Rendered here, but written to the stdout of the moment: a live progress
+    # bar puts a proxy there that prints above the bar (a Console would write
+    # past it, under the bar), and ``_quietly`` puts a buffer there.
+    console = Console(soft_wrap=True)
+    with console.capture() as captured:
+        console.print(line)
+    sys.stdout.write(captured.get())
 
 
 Threshold = Annotated[

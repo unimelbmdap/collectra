@@ -172,7 +172,7 @@ def test_yolo_inference_uses_the_shared_threshold_and_its_own_iou(image, monkeyp
         "d", model="m.pt", threshold=0.4, iou=0.5, resolution=960
     )
     task.run(image)
-    assert calls == [{"iou": 0.5, "conf": 0.4, "imgsz": 960}]
+    assert calls == [{"iou": 0.5, "conf": 0.4, "verbose": False, "imgsz": 960}]
 
 
 # --- training: each backend resolves the shared settings from the task --------------------

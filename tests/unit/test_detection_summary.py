@@ -51,3 +51,37 @@ def test_it_is_hidden_when_stdout_is_redirected(capsys):
         report_detections(image("a.jpg"), [crop("label", 0.5)])
     assert capsys.readouterr().out == ""
     assert "a.jpg" in hidden.getvalue()
+
+
+class LiveProxy(io.StringIO):
+    """Stands in for the stdout a live progress bar puts in place: rich's own
+    Console would follow ``rich_proxied_file`` past it, under the bar."""
+
+    def __init__(self):
+        super().__init__()
+        self.rich_proxied_file = io.StringIO()
+
+
+def test_it_prints_above_a_live_progress_bar(monkeypatch):
+    proxy = LiveProxy()
+    monkeypatch.setattr("sys.stdout", proxy)
+    report_detections(image("a.jpg"), [crop("label", 0.5)])
+    assert "a.jpg" in proxy.getvalue()
+    assert proxy.rich_proxied_file.getvalue() == ""
+
+
+def test_it_ends_with_a_newline_above_a_real_bar():
+    from rich.console import Console
+    from rich.progress import Progress
+
+    terminal = io.StringIO()
+    console = Console(file=terminal, force_terminal=True, width=60)
+    with Progress(console=console) as bar:
+        bar.add_task("detector", total=2)
+        report_detections(image("a.jpg"), [crop("label", 0.5)])
+    shown = terminal.getvalue()
+    assert "a.jpg" in shown
+    # The summary is a line of its own, never glued to the end of the bar.
+    assert not any(
+        "detector" in line and "a.jpg" in line for line in shown.splitlines()
+    )
