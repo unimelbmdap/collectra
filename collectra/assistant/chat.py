@@ -70,6 +70,9 @@ def _agent_tool(found: Tool, approve: bool) -> AgentTool:
         except TOOL_ERRORS as error:
             message = error.args[0] if isinstance(error, KeyError) else str(error)
             return ToolReturn({"error": str(message)}, metadata={"ok": False})
+        except Exception as error:  # a bug: say so, and let the model go on
+            message = f"The tool failed ({type(error).__name__}: {error})"
+            return ToolReturn({"error": message}, metadata={"ok": False})
         if isinstance(result, ImageResult):
             return ToolReturn(_binary(result), metadata={"ok": True})
         return result
@@ -81,6 +84,18 @@ def _agent_tool(found: Tool, approve: bool) -> AgentTool:
         description=found.description,
         requires_approval=approve,
     )
+
+
+def _count(content: Any) -> int | None:
+    """How many things a tool found, when it says: a list's length, or a
+    part's ``matches`` or ``total``."""
+    if isinstance(content, list):
+        return len(content)
+    if isinstance(content, dict):
+        for key in ("matches", "total"):
+            if isinstance(content.get(key), int):
+                return content[key]
+    return None
 
 
 def _shown(content: Any) -> str:
@@ -308,9 +323,11 @@ class Chat:
             and getattr(part, "part_kind", "") == ("tool-return")
         )
         text = content["error"] if failed else _shown(content)
-        self._add(
-            {"type": "tool_result", "id": part.tool_call_id, "ok": ok, "text": text}
-        )
+        event = {"type": "tool_result", "id": part.tool_call_id, "ok": ok, "text": text}
+        count = _count(content) if ok else None
+        if count is not None:
+            event["count"] = count
+        self._add(event)
         name, args = self._calls.get(part.tool_call_id, (part.tool_name, {}))
         changed = self.changes(name, args) if ok and self.changes else None
         if changed:

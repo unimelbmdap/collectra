@@ -65,6 +65,7 @@ class ChatAPI:
     _chat: Chat | None = None
     _chat_results = None  # ResultsTools, when the pipeline has a folder
     _chat_model: str = DEFAULT_MODEL
+    _collectra_folders: list[dict]
 
     # --- the conversation ------------------------------------------------------
 
@@ -176,7 +177,22 @@ class ChatAPI:
         """What has happened since the first ``since`` events, the state of the
         turn (idle, running or waiting), the cost so far and the model."""
         polled = self._chat_session().poll(since)
-        return {"success": True, "model": self._chat_model} | polled
+        return {
+            "success": True,
+            "model": self._chat_model,
+            "ext": self._pipeline.ext,
+        } | polled
+
+    def chat_show_page(self, page: str) -> dict:
+        """Open a page named in the chat (by its folder's name or path) in the
+        window, if it is in the window's list of pages."""
+        named = Path(page).expanduser()
+        for index, folder in enumerate(self._collectra_folders):
+            path = Path(folder["path"])
+            if named == path or str(named) == path.name:
+                self._assistant_ask({"action": "open", "index": index})
+                return {"success": True}
+        return _failure(ValueError(f"{page} is not in the window's list of pages"))
 
     def chat_decide(self, call_id: str, approved: bool) -> dict:
         """The curator's answer to "Apply?" for the tool call ``call_id``."""

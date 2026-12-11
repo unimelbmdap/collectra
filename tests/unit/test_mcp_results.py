@@ -175,6 +175,27 @@ def test_links_and_unknown_types_are_listed_without_a_value(results, folder):
         assert "value" not in artefacts[name] and "image" not in artefacts[name]
 
 
+def test_a_parent_the_page_does_not_have_is_left_out(results, folder):
+    # As a detector leaves it when it finds nothing: "label: []", while the
+    # texts read from the label still name it as their parent.
+    page = write_page(
+        folder,
+        "c",
+        label=[],
+        genus={
+            "type": "collectra.Text",
+            "id": "genus",
+            "parents": "label",
+            "data": "Correa",
+        },
+    )
+    artefacts = {a["id"]: a for a in results.read(page)["artefacts"]}
+    assert "label" not in artefacts
+    assert artefacts["genus"]["value"] == "Correa"
+    found = results.find(folder, "genus", "Correa")
+    assert [f["page"] for f in found] == ["c.dsc"]
+
+
 def test_an_image_artefact_is_given_as_an_image(results, folder):
     data, format = results.image(folder / "a.dsc", "crop")
     image = PILImage.open(io.BytesIO(data))

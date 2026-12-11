@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const {
     chatItems, toolLabel, costText, pollDelay, createChatSession, chatActivity, markdownBlocks, inlineParts,
+    elapsedText, toolAbout, foundText, friendlyError, pageParts,
 } = require('../collectra/gui/chatView.js');
 
 const html = fs.readFileSync(require.resolve('../collectra/gui/index.html'), 'utf8');
@@ -20,7 +21,7 @@ describe('chatItems (what the chat shows, from the events)', () => {
     it('shows a tool call as one row that its result completes', () => {
         const items = chatItems([
             { type: 'text', text: 'Let me look.' },
-            { type: 'tool', id: 'c0', name: 'read_page', kind: 'read', args: { page: '/p1' } },
+            { type: 'tool', id: 'c0', name: 'read_page', kind: 'read', args: { page: '/p/p1.hespi' } },
             { type: 'tool_result', id: 'c0', ok: true, text: '{...}' },
             { type: 'tool', id: 'c1', name: 'broken', kind: 'read', args: {} },
             { type: 'tool_result', id: 'c1', ok: false, text: 'the label is missing' },
@@ -28,15 +29,40 @@ describe('chatItems (what the chat shows, from the events)', () => {
         ]);
         expect(items).toEqual([
             { kind: 'assistant', text: 'Let me look.' },
-            { kind: 'tool', id: 'c0', label: 'Read a page', status: 'ok', detail: '' },
-            { kind: 'tool', id: 'c1', label: 'Broken', status: 'failed', detail: 'the label is missing' },
+            {
+                kind: 'tool', id: 'c0', label: 'Read a page', about: 'p1.hespi', status: 'ok', detail: '',
+                count: null, args: { page: '/p/p1.hespi' }, result: '{...}',
+            },
+            {
+                kind: 'tool', id: 'c1', label: 'Broken', about: '', status: 'failed', detail: 'the label is missing',
+                count: null, args: {}, result: 'the label is missing',
+            },
             { kind: 'assistant', text: 'Done.' },
         ]);
     });
 
+    it('says how many a tool found', () => {
+        const [row] = chatItems([
+            { type: 'tool', id: 'c0', name: 'find_values', kind: 'read', args: { folder: '/x/test-gui', artefact: 'genus', pattern: 'Correa' } },
+            { type: 'tool_result', id: 'c0', ok: true, text: '[...]', count: 2 },
+        ]);
+        expect(row).toMatchObject({ about: 'genus matching “Correa” in test-gui', count: 2 });
+    });
+
     it('shows a tool still running as running', () => {
         expect(chatItems([{ type: 'tool', id: 'c0', name: 'try_pipeline', kind: 'run', args: {} }]))
-            .toEqual([{ kind: 'tool', id: 'c0', label: 'Try the pipeline on a sample', status: 'running', detail: '' }]);
+            .toMatchObject([{ kind: 'tool', id: 'c0', label: 'Try the pipeline on a sample', status: 'running' }]);
+    });
+
+    it('stops the tools a turn left unfinished when it ends with an error or a stop', () => {
+        const tool = (id) => ({ type: 'tool', id, name: 'find_values', kind: 'read', args: {} });
+        const unfinished = (id) => ({ kind: 'tool', id, label: 'Search the values', status: 'unfinished' });
+        expect(chatItems([tool('c0'), tool('c1'), { type: 'error', message: 'broke' }])).toMatchObject([
+            unfinished('c0'), unfinished('c1'), { kind: 'error', message: 'broke' },
+        ]);
+        expect(chatItems([tool('c0'), { type: 'stopped' }])).toMatchObject([
+            unfinished('c0'), { kind: 'note', text: 'Stopped.' },
+        ]);
     });
 
     it('asks Apply? until the curator decides, then says what they decided', () => {
@@ -70,15 +96,100 @@ describe('chatItems (what the chat shows, from the events)', () => {
         expect(items[items.length - 1]).toEqual({ kind: 'restart' });
     });
 
-    it('shows errors and stops, and leaves out the usage', () => {
+    it('shows errors in plain words and stops, and leaves out the usage', () => {
         expect(chatItems([
             { type: 'error', message: 'no API key' },
             { type: 'stopped' },
             { type: 'usage', input_tokens: 1, output_tokens: 1, cost: null },
         ])).toEqual([
-            { kind: 'error', text: 'no API key' },
+            { kind: 'error', message: 'no API key', ...friendlyError('no API key') },
             { kind: 'note', text: 'Stopped.' },
         ]);
+    });
+});
+
+describe('friendlyError (what went wrong, and what to do)', () => {
+    it('says when the API key is missing or wrong', () => {
+        for (const message of ['no API key', 'status_code: 401, Unauthorized', 'authentication_error']) {
+            expect(friendlyError(message)).toMatchObject({ text: expect.stringMatching(/API key/), retry: true });
+        }
+    });
+
+    it('says when the model is busy', () => {
+        for (const message of ['status_code: 529, overloaded_error', '429 Too Many Requests', 'rate limit reached']) {
+            expect(friendlyError(message)).toMatchObject({ text: 'The model is busy right now.', retry: true });
+        }
+    });
+
+    it('says when the model cannot be reached', () => {
+        expect(friendlyError('Connection error.').text).toBe('Could not reach the model.');
+        expect(friendlyError('Request timed out').text).toBe('Could not reach the model.');
+    });
+
+    it('says to start again when the conversation is too long, as trying again would not help', () => {
+        expect(friendlyError('prompt is too long: 210000 tokens > 200000 maximum'))
+            .toMatchObject({ text: 'The conversation is too long for the model.', hint: 'Start a new chat.', retry: false });
+    });
+
+    it('says something went wrong otherwise', () => {
+        expect(friendlyError("'NoneType' object has no attribute 'label'"))
+            .toEqual({ text: 'Something went wrong.', hint: 'Try again, or start a new chat.', retry: true });
+    });
+});
+
+describe('toolAbout (what a tool was asked)', () => {
+    it('says a search in words', () => {
+        expect(toolAbout('find_values', { folder: '/a/test-gui', artefact: 'genus', pattern: 'Correa' }))
+            .toBe('genus matching “Correa” in test-gui');
+        expect(toolAbout('find_values', { folder: '/a/test-gui/', artefact: 'genus' })).toBe('genus in test-gui');
+    });
+
+    it('names the page, not its whole path', () => {
+        expect(toolAbout('read_page', { page: '/a/b/p1.hespi' })).toBe('p1.hespi');
+        expect(toolAbout('view_image', { page: '/a/p1.hespi', artefact: 'label' })).toBe('label on p1.hespi');
+        expect(toolAbout('edit_value', { page: '/a/p1.hespi', artefact: 'genus', value: 'Correa', reason: 'r' }))
+            .toBe('genus on p1.hespi → “Correa”');
+    });
+
+    it('makes do with the short values of a tool it does not know', () => {
+        expect(toolAbout('filter_evaluation', {
+            file: '/a/boxes.csv', outcome: 'false negative', label: '', limit: 50, reason: 'long words', classes: ['a'],
+        })).toBe('boxes.csv · false negative · 50');
+        expect(toolAbout('describe_pipeline', {})).toBe('');
+    });
+
+    it('cuts a long value short', () => {
+        expect(toolAbout('mystery', { text: 'x'.repeat(100) })).toBe('x'.repeat(39) + '…');
+    });
+});
+
+describe('foundText', () => {
+    it('says how many were found', () => {
+        expect(foundText(2)).toBe('2 found');
+        expect(foundText(0)).toBe('nothing found');
+        expect(foundText(null)).toBe('');
+    });
+});
+
+describe('elapsedText (how long the assistant has been at it)', () => {
+    it('counts seconds, then minutes', () => {
+        expect(elapsedText(0)).toBe('0s');
+        expect(elapsedText(14.7)).toBe('14s');
+        expect(elapsedText(65)).toBe('1m 05s');
+    });
+});
+
+describe('pageParts (page names in a reply, to open them)', () => {
+    it('finds the names and paths of pages', () => {
+        expect(pageParts('See MELUD1_x.hespi and /a/b/c-2.hespi, not notes.txt.', 'hespi')).toEqual([
+            { text: 'See ' }, { page: 'MELUD1_x.hespi' }, { text: ' and ' }, { page: '/a/b/c-2.hespi' },
+            { text: ', not notes.txt.' },
+        ]);
+    });
+
+    it('leaves the text alone without an extension or a page', () => {
+        expect(pageParts('a.hespi', '')).toEqual([{ text: 'a.hespi' }]);
+        expect(pageParts('a.hespian', 'hespi')).toEqual([{ text: 'a.hespian' }]);
     });
 });
 
@@ -126,6 +237,30 @@ describe('markdownBlocks (a reply, formatted)', () => {
 
     it('keeps the lines of a paragraph together', () => {
         expect(markdownBlocks('one\ntwo')).toEqual([{ type: 'paragraph', text: 'one\ntwo' }]);
+    });
+
+    it('makes a table, with its columns lined up as the separator says', () => {
+        const text = 'Found:\n\n| Page | Genus | Count |\n|:-----|-------|------:|\n| a.hespi | **Correa** | 2 |\n| b.hespi | Acacia |\n\nDone.';
+        expect(markdownBlocks(text)).toEqual([
+            { type: 'paragraph', text: 'Found:' },
+            {
+                type: 'table',
+                header: ['Page', 'Genus', 'Count'],
+                align: ['left', '', 'right'],
+                rows: [['a.hespi', '**Correa**', '2'], ['b.hespi', 'Acacia', '']],
+            },
+            { type: 'paragraph', text: 'Done.' },
+        ]);
+    });
+
+    it('makes a table without the outer pipes, and keeps an escaped pipe in a cell', () => {
+        expect(markdownBlocks('a | b\n:-: | ---\nx \\| y | z')).toEqual([
+            { type: 'table', header: ['a', 'b'], align: ['center', ''], rows: [['x | y', 'z']] },
+        ]);
+    });
+
+    it('leaves a line with a pipe alone when no separator follows', () => {
+        expect(markdownBlocks('a | b\nmore')).toEqual([{ type: 'paragraph', text: 'a | b\nmore' }]);
     });
 
     it('shows a code block that is still coming', () => {
@@ -195,7 +330,7 @@ function fakeApi(turns) {
                 events.push(...turns.shift());
                 state = turns.length && turns[0] === 'wait' ? (turns.shift(), 'waiting') : 'idle';
             }
-            return { success: true, events: events.slice(since), since: events.length, state, model: 'm', usage: { cost: null, unpriced: 0, input_tokens: 0, output_tokens: 0 } };
+            return { success: true, events: events.slice(since), since: events.length, state, model: 'm', ext: 'hespi', usage: { cost: null, unpriced: 0, input_tokens: 0, output_tokens: 0 } };
         },
         async chat_send(text, nodeId) {
             api.calls.push(['send', text, nodeId]);
@@ -211,6 +346,10 @@ function fakeApi(turns) {
             return { success: true };
         },
         async chat_stop() { api.calls.push(['stop']); return { success: true }; },
+        async chat_show_page(page) {
+            api.calls.push(['show', page]);
+            return page === 'gone.hespi' ? { success: false, error: 'gone.hespi is not in the window\'s list of pages' } : { success: true };
+        },
         async chat_new() { api.calls.push(['new']); events.length = 0; return { success: true }; },
         async chat_set_model(model) {
             api.calls.push(['model', model]);
@@ -311,6 +450,63 @@ describe('createChatSession (the chat tab without its page)', () => {
         expect(session.view().model).toBe('openai:gpt-5');
     });
 
+    it('times the turn from when it was sent until it ends', async () => {
+        const api = fakeApi([[{ type: 'text', text: 'Hello.' }]]);
+        let clock = 1000;
+        const session = createChatSession({ api, selected: () => '', onUpdate() {}, now: () => clock });
+        await session.send('Hi');
+        expect(session.view().started).toBe(1000);
+        clock = 5000;
+        await run(session);
+        expect(session.view().started).toBe(null);
+    });
+
+    it('times a turn that was already running when the tab opened', async () => {
+        const api = fakeApi([]);
+        await api.chat_send('Hi');
+        const session = createChatSession({ api, selected: () => '', onUpdate() {}, now: () => 7 });
+        await session.poll();
+        expect(session.view().started).toBe(7);
+    });
+
+    it('tries the last message again after an error', async () => {
+        const api = fakeApi([[{ type: 'error', message: 'overloaded' }], [{ type: 'text', text: 'Hello.' }]]);
+        const session = createChatSession({ api, selected: () => '', onUpdate() {} });
+        await session.send('Hi');
+        await run(session);
+        expect(session.view().canRetry).toBe(true);
+        expect(await session.retry()).toBe(true);
+        await run(session);
+        expect(api.calls.filter((c) => c[0] === 'send').map((c) => c[1])).toEqual(['Hi', 'Hi']);
+        expect(session.view().canRetry).toBe(false);
+    });
+
+    it('offers no retry when trying again would not help', async () => {
+        const api = fakeApi([[{ type: 'error', message: 'prompt is too long' }]]);
+        const session = createChatSession({ api, selected: () => '', onUpdate() {} });
+        await session.send('Hi');
+        await run(session);
+        expect(session.view().canRetry).toBe(false);
+        expect(await session.retry()).toBe(false);
+    });
+
+    it('knows the pipeline\'s extension, to find pages in a reply', async () => {
+        const api = fakeApi([]);
+        const session = createChatSession({ api, selected: () => '', onUpdate() {} });
+        await session.poll();
+        expect(session.view().ext).toBe('hespi');
+    });
+
+    it('opens a page named in the chat, or says why it cannot', async () => {
+        const api = fakeApi([]);
+        const session = createChatSession({ api, selected: () => '', onUpdate() {} });
+        await session.showPage('a.hespi');
+        expect(api.calls).toContainEqual(['show', 'a.hespi']);
+        expect(session.view().problem).toBe('');
+        await session.showPage('gone.hespi');
+        expect(session.view().problem).toMatch('not in');
+    });
+
     it('stops a turn', async () => {
         const api = fakeApi([]);
         const session = createChatSession({ api, selected: () => '', onUpdate() {} });
@@ -329,6 +525,14 @@ describe('createChatSession (the chat tab without its page)', () => {
 
 describe('the chat tab in the page', () => {
     it('loads the chat view and has a toolbar button for it', () => {
+        // A round send button: the window's own button padding would stretch it.
+        expect(html).toMatch(/\.chat-send \{[^}]*padding: 0;[^}]*box-sizing: border-box;/);
+        expect(html).toMatch(/\.chat-tool-unfinished/);
+        // Stop is a labelled button while the assistant works.
+        expect(html).toMatch(/\.chat-send-stop \{[^}]*width: auto;/);
+        expect(html).toMatch(/\.chat-page-link/);
+        expect(html).toMatch(/\.chat-error-hint/);
+        expect(html).toMatch(/\.chat-table/);
         expect(html).toContain('<script src="chatView.js"></script>');
         expect(html).toMatch(/id="chatToolbarBtn"[^>]*onclick="openChatTab\(\)"/);
     });

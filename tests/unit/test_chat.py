@@ -34,6 +34,23 @@ class Labels:
         raise ToolFailure("the label is missing")
 
     @tool(ToolKind.READ)
+    def search(self, matches: bool = False) -> list | dict:
+        """Find labels: a list of them, or a part of the matches."""
+        if matches:
+            return {"total": 40, "matches": 7, "boxes": []}
+        return [{"page": "a"}, {"page": "b"}]
+
+    @tool(ToolKind.READ)
+    def pages(self) -> dict:
+        """List the pages a part at a time."""
+        return {"total": 12, "pages": []}
+
+    @tool(ToolKind.READ)
+    def buggy(self) -> dict:
+        """Fails as a bug would."""
+        return None.label
+
+    @tool(ToolKind.READ)
     def picture(self) -> ImageResult:
         """A picture."""
         return ImageResult(data=b"\x89PNG", format="png")
@@ -195,6 +212,37 @@ def test_a_tool_that_fails_tells_the_model_why(tmp_path, labels):
     [result] = events(chat, "tool_result")
     assert result["ok"] is False and result["text"] == "the label is missing"
     assert tool_returns(model, 1)["broken"] == {"error": "the label is missing"}
+
+
+def test_a_tool_with_a_bug_fails_without_ending_the_turn(tmp_path, labels):
+    # The model is told, and can go on with other tools or answer anyway.
+    model = script([("buggy", {})], ["Sorry, that search is broken."])
+    chat = make_chat(tmp_path, model, labels)
+    chat.send("Try it")
+    chat.wait()
+    [result] = events(chat, "tool_result")
+    assert result["ok"] is False
+    assert "AttributeError" in result["text"] and "label" in result["text"]
+    assert "error" in tool_returns(model, 1)["buggy"]
+    assert not events(chat, "error")
+    assert events(chat, "text")[-1]["text"] == "Sorry, that search is broken."
+
+
+def test_a_result_says_how_many_it_found(tmp_path, labels):
+    # For the chat to say "2 found": a list's length, or a part's matches or total.
+    calls = [
+        ("search", {}),
+        ("search", {"matches": True}),
+        ("pages", {}),
+        ("read_label", {"page": "p"}),
+    ]
+    model = script(calls, ["Done."])
+    chat = make_chat(tmp_path, model, labels)
+    chat.send("Look")
+    chat.wait()
+    results = events(chat, "tool_result")
+    assert [r.get("count") for r in results] == [2, 7, 12, None]
+    assert "count" not in results[-1]
 
 
 def test_an_image_from_a_tool_goes_to_the_model_as_an_image(tmp_path, labels):

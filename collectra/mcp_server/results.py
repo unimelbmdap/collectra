@@ -158,6 +158,8 @@ class PipelineResults:
         artefacts = []
         for node_id in graph.nodes:
             node = graph.get_node(node_id)
+            if node is None:  # a parent named on the page that it does not have
+                continue
             entry = {
                 "id": node_id,
                 "label": node.label,

@@ -374,3 +374,26 @@ def test_with_no_pipeline_folder_conversations_go_in_the_state_folder(
     backend = GUIBackend(Bare())
     assert backend._chat_session().folder == tmp_path / "s" / "chats" / "bare"
     assert backend.chat_poll(0)["model"] == DEFAULT_MODEL
+
+
+# --- pages named in the chat -----------------------------------------------------------
+
+
+def test_the_poll_says_the_pipelines_extension(backend):
+    # So the tab can tell a page's name in a reply.
+    assert backend.chat_poll(0)["ext"] == "measure"
+
+
+def test_a_page_named_in_the_chat_opens_in_the_window(folder, page):
+    backend = open_backend(folder, page)
+    backend.take_assistant_requests()
+    for named in (page.name, str(page)):
+        assert backend.chat_show_page(named) == {"success": True}
+        assert backend.take_assistant_requests() == [{"action": "open", "index": 0}]
+
+
+def test_a_page_not_in_the_window_is_said(folder, page):
+    backend = open_backend(folder, page)
+    shown = backend.chat_show_page("elsewhere.measure")
+    assert shown["success"] is False
+    assert "elsewhere.measure" in shown["error"] and "not in" in shown["error"]
