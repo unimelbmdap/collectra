@@ -59,7 +59,14 @@ def test_skipped_tasks_still_let_downstream_tasks_run(tmp_path, done):
 def test_force_reruns_tasks_and_replaces_their_output(tmp_path, done, monkeypatch):
     stamp(monkeypatch, "again")
     build(tmp_path, batch_size=1).run(files=done, force=True)
-    assert EVENTS[:2] == ["describe:a", "shout:again"]
+    assert EVENTS == [
+        "describe:a",
+        "describe:b",
+        "describe:c",
+        "shout:again",
+        "shout:again",
+        "shout:again",
+    ]
     # Replaced, not appended: one item per node, and downstream was refreshed.
     assert saved(tmp_path / "input" / "a.stg", "described") == ["page a again"]
     assert saved(tmp_path / "input" / "a.stg", "shouted") == ["PAGE A AGAIN"]
@@ -280,7 +287,7 @@ def test_rerunning_images_runs_only_what_is_unfinished(tmp_path, files):
     shutil.rmtree(output / "c.stg")
     EVENTS.clear()
     build(tmp_path, batch_size=1).run(files=files, output=str(output))
-    assert EVENTS == ["describe:b", "shout:b", "describe:c", "shout:c"]
+    assert EVENTS == ["describe:b", "describe:c", "shout:b", "shout:c"]
     assert saved(output / "b.stg", "shouted") == ["PAGE B"]
     assert saved(output / "c.stg", "shouted") == ["PAGE C"]
 
@@ -300,7 +307,14 @@ def test_force_on_images_reruns_and_replaces_their_output(tmp_path, files, monke
     stamp(monkeypatch, "again")
     EVENTS.clear()
     build(tmp_path, batch_size=1).run(files=files, output=str(output), force=True)
-    assert EVENTS[:2] == ["describe:a", "shout:again"]
+    assert EVENTS == [
+        "describe:a",
+        "describe:b",
+        "describe:c",
+        "shout:again",
+        "shout:again",
+        "shout:again",
+    ]
     assert saved(output / "a.stg", "described") == ["page a again"]
     assert saved(output / "a.stg", "shouted") == ["PAGE A AGAIN"]
 

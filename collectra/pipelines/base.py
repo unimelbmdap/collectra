@@ -786,10 +786,11 @@ class Pipeline(LenientAttributes, BaseModel):
         raise ValueError("No root input artefact node found in the workflow")
 
     def _process_files(self, starting_nodes: list[TaskNode], options: dict):
-        """Process each file in the workflow.
+        """Run collections in task order, and individual pages in place.
 
-        Files are processed in chunks sized to the largest ``files_per_batch`` of
-        any task that can batch its work, so those tasks see a whole chunk at once.
+        Collection runs finish each task across all files before its successors.
+        Each task prefetches only its own bounded chunks; a single-task command
+        keeps the same per-task batching without traversing downstream tasks.
 
         Args:
             starting_nodes: List of nodes to start execution from.
@@ -797,6 +798,10 @@ class Pipeline(LenientAttributes, BaseModel):
         """
         files = options["files"]
         self._failures = []
+        if len(files) > 1 and not options["single"]:
+            self._process_task_files(starting_nodes, options)
+            self._report_failures()
+            return
         downstream = {} if options["single"] else self._batchable_tasks(starting_nodes)
         batch_size = self._starting_batch_size(starting_nodes)
         batch_size = max(
@@ -826,6 +831,122 @@ class Pipeline(LenientAttributes, BaseModel):
             finally:
                 self._run_progress = None
         self._report_failures()
+
+    def _process_task_files(self, starting_nodes: list[TaskNode], options: dict):
+        """Finish each task across the collection before starting its successors.
+
+        Only a bounded chunk is prefetched at once. Saved result folders carry
+        intermediate outputs between tasks; no collection of images or model
+        responses is retained for the whole run.
+        """
+        flow = self.node_manager.flow
+        reachable = {node.name for node in starting_nodes}
+        for node in starting_nodes:
+            reachable.update(nx.descendants(flow, node.name))
+        tasks = [
+            node
+            for name in nx.topological_sort(flow)
+            if name in reachable
+            and isinstance((node := self.node_manager.resolve_node(name)), TaskNode)
+        ]
+        # Ingest/copy each input only once, then always resume its saved folder.
+        pages = []
+        refused = []
+        for file_path in options["files"]:
+            try:
+                _, folder = self._setup_file(starting_nodes, file_path, options)
+                pages.append(str(folder))
+            except Exception as error:
+                logger.error("Error preparing file: %s", error, exc_info=True)
+                refused.append(str(file_path))
+                self._run_errors.append(
+                    (str(file_path), f"{type(error).__name__}: {error}")
+                )
+        stage_options = {**options, "output": None, "task_stage": True}
+        blocked: dict[str, set[str]] = defaultdict(set)
+        notified = set()
+        stopped = False
+        try:
+            for index, node in enumerate(tasks):
+                if options.get("stop", _never)():
+                    break
+                task = node.get_task()
+                self._apply_task_run_overrides(task, options["task_overrides"])
+                size = self._files_per_batch(task)
+                with Progress(
+                    SpinnerColumn(),
+                    TextColumn("{task.description}"),
+                    BarColumn(),
+                    MofNCompleteColumn(),
+                    TimeElapsedColumn(),
+                    TimeRemainingColumn(),
+                ) as progress:
+                    self._run_progress = RunProgress(
+                        progress, f"{node.name} (files)", len(pages), [node.name]
+                    )
+                    for start in range(0, len(pages), size):
+                        chunk = pages[start : start + size]
+                        eligible = [
+                            page for page in chunk if node.name not in blocked[page]
+                        ]
+                        try:
+                            if options.get("stop", _never)():
+                                stopped = True
+                                break
+                            if size > 1 and eligible:
+                                stage = [(page, [node]) for page in eligible]
+                                self._announce_batch(stage)
+                                self._prefetch_stage(stage, stage_options)
+                            for page in chunk:
+                                if options.get("stop", _never)():
+                                    stopped = True
+                                    break
+                                self._run_progress.status(Path(page).name)
+                                if node.name not in blocked[page]:
+                                    try:
+                                        self._process_single_file(
+                                            [node], page, stage_options
+                                        )
+                                    except Exception as error:
+                                        logger.error(
+                                            "Error processing file: %s",
+                                            error,
+                                            exc_info=True,
+                                        )
+                                        self._run_errors.append(
+                                            (page, f"{type(error).__name__}: {error}")
+                                        )
+                                        blocked[page].add(node.name)
+                                        blocked[page].update(
+                                            nx.descendants(flow, node.name)
+                                        )
+                                    if (
+                                        self._outcomes[page].get(node.name, ("", ""))[0]
+                                        == "failed"
+                                    ):
+                                        # Restored old outputs must not feed a successor
+                                        # of a failed update in this same run.
+                                        blocked[page].update(
+                                            nx.descendants(flow, node.name)
+                                        )
+                                self._run_progress.file_done()
+                                if index == len(tasks) - 1 and options.get("page_done"):
+                                    options["page_done"](page)
+                                    notified.add(page)
+                        finally:
+                            if size > 1:
+                                task.clear_prefetch()
+                        if stopped:
+                            break
+                if stopped:
+                    break
+        finally:
+            self._run_progress = None
+        # Failed/blocked/stopped pages still get their own completion report.
+        if options.get("page_done"):
+            for page in [*pages, *refused]:
+                if page not in notified:
+                    options["page_done"](page)
 
     def _report_failures(self) -> None:
         """Say at the end of a run which tasks failed, since each was only logged."""
@@ -962,6 +1083,11 @@ class Pipeline(LenientAttributes, BaseModel):
                     task = node.get_task()
                     if not isinstance(task, Task) or self._files_per_batch(task) <= 1:
                         continue
+                    if (
+                        self._check_task_ready(node, single=options["single"])
+                        != NodeStatus.READY
+                    ):
+                        continue
                     forced = options["force"] or node.name in options["rerun"]
                     if not forced and self._has_output(node):
                         continue
@@ -1025,7 +1151,14 @@ class Pipeline(LenientAttributes, BaseModel):
         # Set context for all tasks
         self._set_task_contexts(context)
 
-        self._init_input_data(starting_nodes, **{key: value})
+        # A task stage must load the whole saved graph, including sibling
+        # branches and link targets that are upstream of the current task.
+        load_from = (
+            self._get_root_starting_nodes()
+            if options.get("task_stage")
+            else starting_nodes
+        )
+        self._init_input_data(load_from, **{key: value})
         if options.get("page_copy"):
             self._read_page_copy(Path(value))
         return key, value
@@ -1046,6 +1179,7 @@ class Pipeline(LenientAttributes, BaseModel):
         self._run_nodes(
             starting_nodes,
             single=options["single"],
+            task_stage=options.get("task_stage", False),
             key=key,
             value=value,
             render=options["render"],
@@ -1805,7 +1939,7 @@ class Pipeline(LenientAttributes, BaseModel):
         and artefact node updates. It maintains visualization state and manages
         child node execution.
         """
-        single_run = kwargs.get("single", False)
+        single_run = kwargs.get("single", False) or kwargs.get("task_stage", False)
         child_tasks = self._run_node_step(nodes, args, kwargs)
 
         if child_tasks and not single_run:
@@ -1937,7 +2071,9 @@ class Pipeline(LenientAttributes, BaseModel):
             previous.discard()
         outcomes[node.name] = ("ran", detail)
 
-        if child_tasks and not kwargs.get("single", False):
+        if child_tasks and not (
+            kwargs.get("single", False) or kwargs.get("task_stage", False)
+        ):
             self._run_nodes(child_tasks, *results, **kwargs)
 
     def _task_failed(

@@ -1,4 +1,4 @@
-"""A multi-file run shows one overall bar and says which file it is up to."""
+"""Each collection task shows its own file count and active task name."""
 
 from pathlib import Path
 
@@ -52,25 +52,23 @@ def progress(monkeypatch):
     return FakeProgress
 
 
-def test_one_overall_bar_counts_every_file(tmp_path, files, progress):
+def test_each_task_bar_counts_every_file(tmp_path, files, progress):
     build(tmp_path, batch_size=1).run(files=files)
-    (bar,) = progress.instances
-    assert bar.total == 3
-    assert bar.advanced == 3
-    assert bar.entered and bar.exited
+    assert len(progress.instances) == 2
+    for bar in progress.instances:
+        assert bar.total == 3
+        assert bar.advanced == 3
+        assert bar.entered and bar.exited
 
 
 def test_it_says_which_file_it_is_up_to(tmp_path, files, progress):
     build(tmp_path, batch_size=1).run(files=files)
-    (bar,) = progress.instances
-    shown = [
-        d
-        for d in bar.descriptions
-        if "a.stg" in d or "a.jpg" in d or "b." in d or "c." in d
-    ]
-    names = [next(n for n in ("a.", "b.", "c.") if n in d) for d in shown]
-    assert names[:3] == ["a.", "b.", "c."]
-    assert all("first" in d or "second" in d for d in bar.descriptions)
+    assert len(progress.instances) == 2
+    for task, bar in zip(("first", "second"), progress.instances):
+        shown = [d for d in bar.descriptions if any(n in d for n in ("a.", "b.", "c."))]
+        names = [next(n for n in ("a.", "b.", "c.") if n in d) for d in shown]
+        assert names == ["a.", "b.", "c."]
+        assert all(plain(d).startswith(task + " (files)") for d in bar.descriptions)
 
 
 def plain(description: str) -> str:
@@ -107,9 +105,10 @@ def test_a_batch_of_the_task_named_in_the_label_does_not_name_it_again(
 
 def test_a_batch_of_a_later_task_names_it(tmp_path, files, progress):
     build(tmp_path, batch_size=2).run(files=files)
-    (bar,) = progress.instances
-    later = [plain(d) for d in bar.descriptions if "batch" in d and "second" in d]
-    assert later and all("first" not in d.split("·")[1] for d in later)
+    first, second = progress.instances
+    later = [plain(d) for d in second.descriptions if "batch" in d]
+    assert later and all(d.startswith("second (files) ·") for d in later)
+    assert all("second" not in d for d in first.descriptions)
 
 
 def test_brackets_in_file_names_are_shown_as_typed(tmp_path, progress):
@@ -123,17 +122,17 @@ def test_brackets_in_file_names_are_shown_as_typed(tmp_path, progress):
 
 def test_waiting_on_a_batch_is_visible(tmp_path, files, progress):
     build(tmp_path, batch_size=2).run(files=files)
-    (bar,) = progress.instances
+    bar = progress.instances[-1]
     assert any("batch of 2 files" in d for d in bar.descriptions)
-    assert any("batch of 1 file" in d and "files" not in d for d in bar.descriptions)
+    assert any(
+        "batch of 1 file" in d and "batch of 1 files" not in d for d in bar.descriptions
+    )
 
 
-def test_files_that_pass_through_several_stages_are_counted_once(
-    tmp_path, files, progress
-):
+def test_each_stage_counts_a_file_once(tmp_path, files, progress):
     build(tmp_path, batch_size=2, with_tail=True).run(files=files)
-    (bar,) = progress.instances
-    assert bar.advanced == 3
+    assert len(progress.instances) == 3
+    assert all(bar.advanced == 3 for bar in progress.instances)
 
 
 def test_a_failing_file_still_counts_as_done(tmp_path, files, progress, monkeypatch):
@@ -150,8 +149,7 @@ def test_a_failing_file_still_counts_as_done(tmp_path, files, progress, monkeypa
     flaky.__annotations__ = {"image": Image, "return": Text}
     monkeypatch.setattr(Describe, "run", flaky)
     build(tmp_path, batch_size=1).run(files=files)
-    (bar,) = progress.instances
-    assert bar.advanced == 3
+    assert all(bar.advanced == 3 for bar in progress.instances)
 
 
 def test_a_single_file_keeps_the_plain_task_bar(tmp_path, files, monkeypatch):
@@ -178,12 +176,15 @@ def test_the_bar_is_closed_even_when_the_run_fails(
         "_process_single_file",
         lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
+    pipeline._ensure_workflow_connected()
     with pytest.raises(KeyboardInterrupt):
         pipeline._process_files(
             pipeline._get_root_starting_nodes(),
             {
                 "files": files,
                 "single": False,
+                "rerun": set(),
+                "stop": lambda: False,
                 "force": False,
                 "output": None,
                 "task_overrides": {},

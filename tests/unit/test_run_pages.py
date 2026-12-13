@@ -192,9 +192,9 @@ def test_page_done_waits_for_a_page_held_at_a_batched_task(tmp_path, raw_img_pat
 
     stages.build(tmp_path).run(files=files, page_done=done)
     assert stages.EVENTS == [
-        "describe:a", "describe:b", "prefetch:2",
+        "describe:a", "describe:b", "describe:c", "prefetch:2",
         "shout:a", "done:a", "shout:b", "done:b", "clear",
-        "describe:c", "prefetch:1", "shout:c", "done:c", "clear",
+        "prefetch:1", "shout:c", "done:c", "clear",
     ]  # fmt: skip
 
 

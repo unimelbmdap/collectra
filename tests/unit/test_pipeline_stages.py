@@ -1,8 +1,4 @@
-"""Batchable tasks anywhere in the DAG are prefetched across a chunk of files.
-
-The pipeline runs a chunk of files up to each batchable task, lets that task
-prefetch every file's inputs at once, then resumes each file from saved results.
-"""
+"""Collection tasks run in DAG order, with bounded prefetch chunks per task."""
 
 import shutil
 from pathlib import Path
@@ -101,8 +97,9 @@ def test_downstream_task_prefetches_a_whole_chunk_after_its_upstream_ran(
 ):
     build(tmp_path).run(files=files)
     assert EVENTS == [
-        "describe:a", "describe:b", "prefetch:2", "shout:a", "shout:b", "clear",
-        "describe:c", "prefetch:1", "shout:c", "clear",
+        "describe:a", "describe:b", "describe:c",
+        "prefetch:2", "shout:a", "shout:b", "clear",
+        "prefetch:1", "shout:c", "clear",
     ]  # fmt: skip
     for name in "abc":
         folder = tmp_path / "input" / f"{name}.stg"
@@ -110,12 +107,10 @@ def test_downstream_task_prefetches_a_whole_chunk_after_its_upstream_ran(
         assert saved(folder, "shouted") == [f"PAGE {name.upper()}"]
 
 
-def test_batching_leaves_per_file_order_unchanged_when_batch_size_is_one(
-    tmp_path, files
-):
+def test_task_order_is_preserved_when_batch_size_is_one(tmp_path, files):
     build(tmp_path, batch_size=1).run(files=files)
     assert EVENTS == [
-        "describe:a", "shout:a", "describe:b", "shout:b", "describe:c", "shout:c",
+        "describe:a", "describe:b", "describe:c", "shout:a", "shout:b", "shout:c",
     ]  # fmt: skip
 
 
@@ -163,7 +158,7 @@ def test_a_file_that_fails_upstream_does_not_block_the_others(
     build(tmp_path).run(files=files)
     assert saved(tmp_path / "input" / "a.stg", "shouted") == ["PAGE A"]
     assert saved(tmp_path / "input" / "c.stg", "shouted") == ["PAGE C"]
-    # Only the file that survived upstream reaches each chunk's prefetch.
+    # Only pages that survived upstream reach the task's prefetch.
     assert [e for e in EVENTS if e.startswith("prefetch")] == [
         "prefetch:1",
         "prefetch:1",
@@ -171,19 +166,19 @@ def test_a_file_that_fails_upstream_does_not_block_the_others(
 
 
 class Plain(Task):
-    """Declares a batch_size but cannot batch, so it must not be staged."""
+    """Declares a batch_size but has no prefetch, so its calls stay individual."""
 
     def run(self, text: Text) -> Text:
         EVENTS.append(f"plain:{text().split()[-1].lower()}")
         return Text(name=self.get_output_name(), data=text())
 
 
-def test_tasks_without_prefetch_are_not_staged(tmp_path, files):
+def test_tasks_without_prefetch_still_run_in_task_order(tmp_path, files):
     pipeline = build(tmp_path)
     pipeline.data["second"]["type"] = f"{MODULE}.Plain"
     pipeline.run(files=files)
     assert EVENTS == [
-        "describe:a", "plain:a", "describe:b", "plain:b", "describe:c", "plain:c",
+        "describe:a", "describe:b", "describe:c", "plain:a", "plain:b", "plain:c",
     ]  # fmt: skip
 
 
@@ -197,7 +192,7 @@ def test_consecutive_batched_tasks_each_prefetch_a_whole_chunk(tmp_path, files):
     }
     pipeline.run(files=files)
     prefetches = [event for event in EVENTS if event.startswith("prefetch")]
-    assert prefetches == ["prefetch:2", "prefetch:2", "prefetch:1", "prefetch:1"]
+    assert prefetches == ["prefetch:2", "prefetch:1", "prefetch:2", "prefetch:1"]
     assert saved(tmp_path / "input" / "a.stg", "counted") == ["PAGE A"]
 
 

@@ -105,6 +105,49 @@ To execute a task and then its downstream tasks, use the pipeline command:
 
     collectra --pipeline pipeline.yaml run results/page001.collectra --task detect_lines
 
+Collection execution and batching
+---------------------------------
+
+When a pipeline runs on multiple images or result folders, it follows the task
+DAG in topological order: each task processes every input before any of its
+successors starts. Starting at a named task includes only that task and its
+downstream tasks. Task-level ``run`` still runs only the selected task, and
+single-image runs continue to process that image through the workflow.
+
+Results are saved between tasks, so existing outputs can be resumed and are
+skipped unless ``--force`` is supplied. A failed task blocks its descendants on
+that page for the remainder of the run, including when old output was restored;
+independent branches and other pages continue.
+
+Set ``batch_size`` on each task to control how many files it gathers at once.
+Tasks with a batching implementation precompute those files' inputs together:
+object detectors can use model batches, while LLM tasks send concurrent
+requests limited by their ``batch_size``. Tasks without batching support still
+run individually. Changing scheduling alone does not enable model batching.
+No whole-collection image or prediction cache is required.
+
+.. code-block:: yaml
+
+    label_reader:
+      type: collectra.LLM
+      input: label
+      output: label_text
+      model: YOUR_MODEL_IDENTIFIER
+      batch_size: 8
+      template: "Transcribe the label: {label}"
+
+Each task has a progress bar naming that task. ``5/15`` means five of fifteen
+files have been checked for this task, including files skipped or blocked by
+an earlier failure; it is not a count of successfully completed specimens.
+During model prefetch the bar says ``Running batch of N files``. The task
+finishes all its batches before the next task starts.
+
+The pipeline's ``--batch`` option is separate: it requests the provider's
+asynchronous batch service for supported LLM tasks, potentially reducing cost
+but increasing turnaround time. It does not mean ordinary concurrent requests.
+Stop requests prevent later tasks and batches from starting; an in-flight
+prefetch finishes before control returns to the scheduler.
+
 Training tasks
 --------------
 
