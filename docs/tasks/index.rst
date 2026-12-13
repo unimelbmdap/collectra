@@ -28,6 +28,7 @@ task says so when the pipeline loads.
    line_detection
    image_classification
    ocr
+   barcode
    llm
    canonicalisation
    image_orientation
@@ -74,6 +75,8 @@ Command overview
      - ``run``, ``train``
    * - ImageClassifierHuggingFace
      - ``run``, ``train``
+   * - BarcodeReader
+     - ``run``
    * - OCRSuraya
      - ``run``
    * - OCRHuggingFace

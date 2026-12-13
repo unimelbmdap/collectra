@@ -5,6 +5,7 @@ from __future__ import annotations
 from importlib import import_module
 
 _EXPORTS = {
+    "BarcodeReader": "collectra.tasks.barcode",
     "Task": "collectra.tasks.base",
     "TaskNode": "collectra.tasks.base",
     "YOLOTask": "collectra.tasks.machine_learning.yolo",
