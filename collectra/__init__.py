@@ -71,12 +71,23 @@ def __getattr__(name: str):
     try:
         module_name = _EXPORTS[name]
     except KeyError as error:
-        raise AttributeError(
-            f"module {__name__!r} has no attribute {name!r}"
-        ) from error
-    value = getattr(import_module(module_name), name)
+        value = _registered_task(name, error)
+    else:
+        value = getattr(import_module(module_name), name)
     globals()[name] = value
     return value
+
+
+def _registered_task(name: str, error: KeyError):
+    """A task another package registers as ``collectra.<name>``, as pipeline files name it."""
+    if not name.startswith("_"):
+        from .registry import UnknownTask, load_task
+
+        try:
+            return load_task(f"{__name__}.{name}")
+        except UnknownTask:
+            pass
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from error
 
 
 def __dir__() -> list[str]:
