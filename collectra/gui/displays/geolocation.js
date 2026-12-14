@@ -50,12 +50,9 @@ function pinStyle(current, accent, point = {}) {
 }
 
 function pointLabel(point) {
-    const lines = [point.verbatim ? `${point.page}: ${point.verbatim}` : point.page];
-    if (point.coordinate_review_status) lines.push(point.coordinate_review_status.replaceAll('_', ' '));
-    if (point.coordinate_review_reason) lines.push(point.coordinate_review_reason);
-    if (point.interpretation) lines.push(`Possible ${point.interpretation}; not a confirmed position`);
-    if (point.method) lines.push(point.method);
-    return lines.join(' · ');
+    const latitude = Math.abs(point.latitude).toFixed(6).replace(/\.?0+$/, '');
+    const longitude = Math.abs(point.longitude).toFixed(6).replace(/\.?0+$/, '');
+    return `${point.page}\n${latitude}° ${point.latitude < 0 ? 'S' : 'N'}, ${longitude}° ${point.longitude < 0 ? 'W' : 'E'}`;
 }
 
 // Review candidates are shown separately, never as a confirmed single pin.
@@ -67,7 +64,9 @@ function mapPoints(points) {
 
 function tooltipText(point) {
     // Leaflet interprets string tooltips as HTML. Use a text node for label data.
-    return geoText('span', '', pointLabel(point));
+    const text = geoText('span', '', pointLabel(point));
+    text.style.whiteSpace = 'pre-line';
+    return text;
 }
 
 // What the map does when it opens: 'fit' every pin the first time (or
@@ -226,7 +225,7 @@ async function renderGeolocationArtefact(controller, view) {
     if (view.uncertainty_m && view.coordinate_review_status !== 'needs_review') {
         L.circle(here, {radius: view.uncertainty_m, color: accent, weight: 1, fillOpacity: 0.12, interactive: false}).addTo(map);
     }
-    const selected = mapPoints([{...view, page: view.label}]);
+    const selected = mapPoints([{...view, page: view.page.split(/[\\/]/).pop()}]);
     for (const point of selected) {
         const pin = L.circleMarker([point.latitude, point.longitude], pinStyle(true, accent, point)).addTo(map);
         pin.bindTooltip(tooltipText(point));

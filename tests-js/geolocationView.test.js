@@ -50,9 +50,12 @@ describe('pins', () => {
         expect(current.radius).toBeGreaterThan(other.radius);
     });
 
-    it('labels a pin with its page and what its label says', () => {
-        expect(pointLabel({ page: 'a.hespi', verbatim: "37°48'S 144°58'E" })).toBe("a.hespi: 37°48'S 144°58'E");
-        expect(pointLabel({ page: 'a.hespi', verbatim: '' })).toBe('a.hespi');
+    it('labels a pin with only its file and coordinates on separate lines', () => {
+        expect(pointLabel({page: 'a.hespi', latitude: -37.8, longitude: 144.9,
+            verbatim: 'label text', coordinate_review_reason: 'review reason'}))
+            .toBe('a.hespi\n37.8° S, 144.9° E');
+        expect(pointLabel({page: 'b.hespi', latitude: 0, longitude: -11.1666666667}))
+            .toBe('b.hespi\n0° N, 11.166667° W');
     });
 });
 
@@ -141,8 +144,8 @@ describe('coordinate review', () => {
                 {latitude: 50/60, longitude: 11+10/60, interpretation: 'degrees and minutes'}]};
         const points = mapPoints([point]);
         expect(points).toHaveLength(2);
-        expect(pointLabel(points[0])).toContain('not a confirmed position');
-        expect(pointLabel(points[1])).toContain('Ambiguous notation');
+        expect(points[0].coordinate_review_status).toBe('needs_review');
+        expect(points[1].coordinate_review_reason).toBe('Ambiguous notation');
         expect(pinStyle(false, '#fff', points[0]).dashArray).toBe('3 3');
     });
 });
