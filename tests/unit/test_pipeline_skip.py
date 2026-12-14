@@ -155,18 +155,20 @@ def test_detector_run_commands_accept_force(capsys):
         assert "--force" in capsys.readouterr().out
 
 
-def test_skipping_explains_which_task_file_and_output_and_how_to_rerun(
+def test_skipping_says_once_which_tasks_kept_output_and_how_to_rerun(
     tmp_path, done, caplog
 ):
-    with caplog.at_level("WARNING", logger="collectra"):
+    with caplog.at_level("DEBUG", logger="collectra"):
         build(tmp_path, batch_size=1).run(files=done[:1])
-    messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    first = next(m for m in messages if "'first'" in m)
-    assert "a.stg" in first
-    assert "described" in first
-    assert "already" in first
-    assert "--force" in first
-    assert any("'second'" in m and "shouted" in m for m in messages)
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == [
+        "Kept the existing output of first and second (1 page each). "
+        "Use --force to run them again."
+    ]
+    debug = [r.getMessage() for r in caplog.records if r.levelname == "DEBUG"]
+    first = next(m for m in debug if "'first'" in m)
+    assert "a.stg" in first and "described" in first
+    assert any("'second'" in m and "shouted" in m for m in debug)
 
 
 def test_forcing_does_not_print_skip_messages(tmp_path, done, caplog):
@@ -333,7 +335,7 @@ def test_a_task_that_found_nothing_is_not_rerun(tmp_path, files, monkeypatch, ca
         == []
     )
     EVENTS.clear()
-    with caplog.at_level("WARNING", logger="collectra"):
+    with caplog.at_level("DEBUG", logger="collectra"):
         build(tmp_path, batch_size=1).run(files=files[:1], output=str(output))
     assert EVENTS == []
     message = next(

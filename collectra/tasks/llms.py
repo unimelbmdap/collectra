@@ -430,11 +430,13 @@ label_reader:
         if self.tools:
             toolsets.append(_limited_lookups(self, list(self._tool_objects().values())))
         # With several outputs the answer itself is a tool call: the model is
-        # free to look things up first and submits when it is done.
+        # free to look things up first and submits when it is done. With one,
+        # the answer is the reply's text, and an empty reply (allowed by None)
+        # means "nothing here" rather than a reply to ask for again.
         output_type = (
             ToolOutput(self.output_model, name=self.output_model.__name__)
             if self.is_structured
-            else str
+            else str | None
         )
         return Agent(
             model,
@@ -855,7 +857,7 @@ label_reader:
         self._record_usage(response.usage)
         if self.is_structured:
             return self._fields(response.output)
-        output = response.output
+        output = response.output or ""
         output = "" if output in ('""', "''") else output.strip()
         return self._answer_id(output) if self.answer_from else output
 

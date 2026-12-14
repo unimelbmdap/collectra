@@ -108,3 +108,35 @@ Without paths, ``gui`` opens with the folder picker as before. ``--debug`` can
 be used with or without input paths. The Python equivalent is::
 
     pipeline.launch_gui("first.collectra", "second.collectra", debug=True)
+
+Generating a pipeline README
+----------------------------
+
+Every pipeline exposes a ``readme`` command::
+
+    grapto readme ./grapto/README.rst
+
+Or use Collectra with a pipeline file::
+
+    collectra --pipeline pipeline.yaml readme README.rst
+
+The command generates reStructuredText describing the pipeline, usage, tasks,
+inputs, outputs and resources. It writes ``README-dag.png`` and
+``README-dag.dot`` beside ``README.rst`` and references the PNG in the README.
+Graphviz's ``dot`` executable must be installed. No tasks or model inference
+are run.
+
+Generated sections have named comment tags. To replace a section with your own
+text and preserve it when regenerating, change both tags to ``manual``::
+
+    .. collectra:manual-begin overview
+
+    My description of the pipeline.
+
+    .. collectra:manual-end overview
+
+Keep the section name (``overview`` in this example). Change the tags back to
+``generated-begin`` and ``generated-end`` to resume automatic updates. Text
+outside tagged sections is preserved too. New generated sections are appended.
+Unclosed, nested, mismatched or duplicate tags cause an error before files are
+written. DAG files are regenerated even when the workflow text is manual.

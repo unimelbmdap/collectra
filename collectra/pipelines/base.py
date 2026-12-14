@@ -429,6 +429,14 @@ class Pipeline(LenientAttributes, BaseModel):
         pipeline."""
         return self.env
 
+    @command(name="readme")
+    def cli_readme(self, destination: Path) -> None:
+        """Generate an RST README and DAG, preserving manually tagged sections."""
+        from collectra.pipelines.readme import write_readme
+
+        write_readme(self, destination)
+        print(f"README written to {destination}")
+
     @command(name="path")
     def cli_path(self) -> None:
         """Print the folder this pipeline lives in."""
@@ -817,6 +825,7 @@ class Pipeline(LenientAttributes, BaseModel):
         self._failures = []
         if not options["single"]:
             self._process_task_files(starting_nodes, options)
+            self._report_kept()
             self._report_failures()
             return
         downstream = {} if options["single"] else self._batchable_tasks(starting_nodes)
@@ -847,6 +856,7 @@ class Pipeline(LenientAttributes, BaseModel):
                     self._process_chunk(starting_nodes, chunk, options, downstream)
             finally:
                 self._run_progress = None
+        self._report_kept()
         self._report_failures()
 
     def _process_task_files(self, starting_nodes: list[TaskNode], options: dict):
@@ -990,6 +1000,37 @@ class Pipeline(LenientAttributes, BaseModel):
             for page in [*pages, *refused]:
                 if page not in notified:
                     options["page_done"](page)
+
+    def _report_kept(self) -> None:
+        """Say once, at the end of a run, which tasks kept the output they
+        already had, and on how many pages, rather than once for every page."""
+        kept: dict[str, int] = {}
+        for outcomes in self._outcomes.values():
+            for name, outcome in outcomes.items():
+                if outcome == ("skipped", "kept existing output"):
+                    kept[name] = kept.get(name, 0) + 1
+        if not kept:
+            return
+
+        def pages(count: int) -> str:
+            return f"{count} page" + ("" if count == 1 else "s")
+
+        counts = set(kept.values())
+        if len(kept) > 1 and len(counts) == 1:
+            parts = list(kept)
+            each = f" ({pages(counts.pop())} each)"
+        else:
+            parts = [f"{name} ({pages(count)})" for name, count in kept.items()]
+            each = ""
+        names = (
+            parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+        )
+        logger.warning(
+            "Kept the existing output of %s%s. Use --force to run %s again.",
+            names,
+            each,
+            "it" if len(kept) == 1 else "them",
+        )
 
     def _report_failures(self) -> None:
         """Say at the end of a run which tasks failed, since each was only logged."""
@@ -2081,9 +2122,9 @@ class Pipeline(LenientAttributes, BaseModel):
                 for output in self._output_nodes(node)
                 if self._holds_output(output)
             ]
-            logger.warning(
-                "Skipping task '%s' for %s: output already exists in %s. "
-                "Use --force to rerun it and replace that output.",
+            # Said once for the whole run by _report_kept; each page only here.
+            logger.debug(
+                "Kept the existing output of '%s' for %s: %s.",
                 node.name,
                 Path(str(kwargs.get("value", ""))).name or "this file",
                 ", ".join(existing),
@@ -2449,7 +2490,8 @@ class Pipeline(LenientAttributes, BaseModel):
         entries = task.prepare_inputs(parents)
         results = list()
         if len(entries) == 0:
-            logger.warning("No input data found for task %s, skipping.", task.name)
+            # Normal when, say, a detector found no stamps for a stamp reader.
+            logger.debug("Skipping %s: it has nothing to read.", task.name)
             return results
         # Inside an overall bar a per-task bar would only add noise.
         listed = (

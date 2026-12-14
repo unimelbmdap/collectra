@@ -321,9 +321,41 @@ def test_cli_run_unchanged(tmp_path, folder, caplog):
         build(tmp_path).run(files=[str(folder)])
     assert RAN == []
     messages = [r.getMessage() for r in caplog.records]
-    assert any(
-        "Skipping task 'ocr'" in m and "Use --force to rerun it" in m for m in messages
-    )
+    assert messages == [
+        "Kept the existing output of detect, ocr and classify (1 page each). "
+        "Use --force to run them again."
+    ]
+
+
+def test_kept_output_is_one_warning_for_the_whole_run(tmp_path, folder, caplog):
+    other = folder.parent / "b.pge"
+    shutil.copytree(folder, other)
+    drop(other, "label")  # classify runs on b, and is kept on a
+    with caplog.at_level("WARNING", logger="collectra"):
+        build(tmp_path).run(files=[str(folder), str(other)])
+    assert RAN == ["classify"]
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [
+        "Kept the existing output of detect (2 pages), ocr (2 pages) and "
+        "classify (1 page). Use --force to run them again."
+    ]
+
+
+def test_one_kept_task_is_named_alone(tmp_path, folder, caplog):
+    drop(folder, "boxes", "label")
+    with caplog.at_level("WARNING", logger="collectra"):
+        build(tmp_path).run(files=[str(folder)])
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [
+        "Kept the existing output of ocr (1 page). Use --force to run it again."
+    ]
+
+
+def test_each_kept_task_is_still_logged_for_debugging(tmp_path, folder, caplog):
+    with caplog.at_level("DEBUG", logger="collectra"):
+        build(tmp_path).run(files=[str(folder)])
+    debug = [r.getMessage() for r in caplog.records if r.levelname == "DEBUG"]
+    assert any("Kept the existing output of 'ocr' for a.pge" in m for m in debug)
 
 
 def test_run_options_default_to_no_rerun_and_no_stop(tmp_path):
@@ -416,3 +448,22 @@ def test_a_page_image_given_only_by_name_that_is_gone_fails_its_tasks(tmp_path, 
     report = pipeline.run_page(folder, plan)
     assert RAN == []
     assert "The page image of a.pge could not be read" in outcome(report, "ocr").detail
+
+
+def test_a_task_with_nothing_to_read_is_not_a_warning(
+    tmp_path, raw_img_path, monkeypatch, caplog
+):
+    # A detector that finds no stamps leaves its reader nothing to read: that is
+    # normal, so it is logged for debugging only, not warned about per page.
+    RAN.clear()
+    monkeypatch.setattr(Ocr, "run", lambda self, image: None)
+    source = tmp_path / "input"
+    source.mkdir()
+    shutil.copy(raw_img_path, source / "a.jpg")
+    with caplog.at_level("DEBUG", logger="collectra"):
+        build(tmp_path).run(files=[str(source / "a.jpg")])
+    assert "classify" not in RAN
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert not [m for m in warnings if "classify" in m]
+    debug = [r.getMessage() for r in caplog.records if r.levelname == "DEBUG"]
+    assert any("classify" in m and "nothing to read" in m for m in debug)
