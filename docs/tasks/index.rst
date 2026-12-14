@@ -138,11 +138,14 @@ No whole-collection image or prediction cache is required.
       batch_size: 8
       template: "Transcribe the label: {label}"
 
-Each task has a progress bar naming that task. ``5/15`` means five of fifteen
-files have been checked for this task, including files skipped or blocked by
+Each task has a progress bar such as ``Task 3 of 8 · label_reader``.
+The task position counts the scheduled tasks in DAG order, including ones
+skipped on this platform or because they already have outputs. ``5/15`` means
+five of fifteen inputs have been checked for this task, including files skipped or blocked by
 an earlier failure; it is not a count of successfully completed specimens.
-During model prefetch the bar says ``Running batch of N files``. The task
-finishes all its batches before the next task starts.
+During model prefetch the bar says ``Running batch of N inputs``. The task
+finishes all its batches before the next task starts. The remaining-time
+estimate applies to the active task, not the entire pipeline.
 
 The pipeline's ``--batch`` option is separate: it requests the provider's
 asynchronous batch service for supported LLM tasks, potentially reducing cost

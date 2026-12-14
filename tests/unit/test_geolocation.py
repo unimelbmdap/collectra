@@ -189,13 +189,9 @@ def test_it_is_not_read_from_a_file_of_its_own():
 # --- shown in the GUI -----------------------------------------------------------------
 
 
-def test_it_is_shown_as_its_fields_in_words():
-    shown = point(
-        uncertainty_m=1850, verbatim="37°48'49\"S 144°57'47\"E", method="dms"
-    ).display(context=None)
-    assert shown["kind"] == "text" and shown["editable"] is False
-    lines = shown["text"].splitlines()
-    assert lines == [
+def test_it_is_described_in_words():
+    item = point(uncertainty_m=1850, verbatim="37°48'49\"S 144°57'47\"E", method="dms")
+    assert item.describe() == [
         "Latitude: -37.8136 (37°48′49″ S)",
         "Longitude: 144.9631 (144°57′47″ E)",
         "Datum: WGS84",
@@ -205,7 +201,24 @@ def test_it_is_shown_as_its_fields_in_words():
     ]
 
 
-def test_a_small_uncertainty_is_shown_in_metres_and_missing_details_left_out():
-    shown = point(uncertainty_m=30).display(context=None)["text"]
-    assert "Uncertainty: ±30 m" in shown
-    assert "label says" not in shown and "Converted" not in shown
+def test_a_small_uncertainty_is_in_metres_and_missing_details_are_left_out():
+    said = "\n".join(point(uncertainty_m=30).describe())
+    assert "Uncertainty: ±30 m" in said
+    assert "label says" not in said and "Converted" not in said
+
+
+def test_it_is_shown_on_a_map_with_its_page_and_fields(tmp_path):
+    from collectra.display import DisplayContext
+
+    item = point(id="geolocation_decimal", uncertainty_m=1850)
+    shown = item.display(DisplayContext({}, tmp_path))
+    assert shown == {
+        "kind": "geolocation",
+        "label": "geolocation_decimal",
+        "target_id": "geolocation_decimal",
+        "latitude": -37.8136,
+        "longitude": 144.9631,
+        "uncertainty_m": 1850,
+        "lines": item.describe(),
+        "page": str(tmp_path.resolve()),
+    }

@@ -64,11 +64,15 @@ def test_each_task_bar_counts_every_file(tmp_path, files, progress):
 def test_it_says_which_file_it_is_up_to(tmp_path, files, progress):
     build(tmp_path, batch_size=1).run(files=files)
     assert len(progress.instances) == 2
-    for task, bar in zip(("first", "second"), progress.instances):
+    for index, (task, bar) in enumerate(
+        zip(("first", "second"), progress.instances), 1
+    ):
         shown = [d for d in bar.descriptions if any(n in d for n in ("a.", "b.", "c."))]
         names = [next(n for n in ("a.", "b.", "c.") if n in d) for d in shown]
         assert names == ["a.", "b.", "c."]
-        assert all(plain(d).startswith(task + " (files)") for d in bar.descriptions)
+        assert all(
+            plain(d).startswith(f"Task {index} of 2 · {task}") for d in bar.descriptions
+        )
 
 
 def plain(description: str) -> str:
@@ -100,14 +104,14 @@ def test_a_batch_of_the_task_named_in_the_label_does_not_name_it_again(
     pipeline._run_progress = RunProgress(bar, "second", 2, ["second"])
     pipeline._announce_batch([(files[0], [second]), (files[1], [second])])
     shown = plain(bar.descriptions[-1])
-    assert shown == "second · Running batch of 2 files"
+    assert shown == "second · Running batch of 2 inputs"
 
 
 def test_a_batch_of_a_later_task_names_it(tmp_path, files, progress):
     build(tmp_path, batch_size=2).run(files=files)
     first, second = progress.instances
     later = [plain(d) for d in second.descriptions if "batch" in d]
-    assert later and all(d.startswith("second (files) ·") for d in later)
+    assert later and all(d.startswith("Task 2 of 2 · second ·") for d in later)
     assert all("second" not in d for d in first.descriptions)
 
 
@@ -123,9 +127,10 @@ def test_brackets_in_file_names_are_shown_as_typed(tmp_path, progress):
 def test_waiting_on_a_batch_is_visible(tmp_path, files, progress):
     build(tmp_path, batch_size=2).run(files=files)
     bar = progress.instances[-1]
-    assert any("batch of 2 files" in d for d in bar.descriptions)
+    assert any("batch of 2 inputs" in d for d in bar.descriptions)
     assert any(
-        "batch of 1 file" in d and "batch of 1 files" not in d for d in bar.descriptions
+        "batch of 1 input" in d and "batch of 1 inputs" not in d
+        for d in bar.descriptions
     )
 
 
@@ -194,3 +199,18 @@ def test_the_bar_is_closed_even_when_the_run_fails(
         )
     (bar,) = progress.instances
     assert bar.exited
+
+
+def test_collection_bar_shows_task_position_without_files_suffix(
+    tmp_path, files, progress
+):
+    build(tmp_path, batch_size=2, with_tail=True).run(files=files)
+    assert len(progress.instances) == 3
+    for index, (name, bar) in enumerate(
+        zip(("first", "second", "third"), progress.instances), 1
+    ):
+        assert all(
+            plain(d).startswith(f"Task {index} of 3 · {name}") for d in bar.descriptions
+        )
+        assert not any("(files)" in d for d in bar.descriptions)
+    assert any("batch of 2 inputs" in d for d in progress.instances[1].descriptions)

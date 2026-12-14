@@ -25,6 +25,7 @@ import webview
 
 from collectra.commons.files import CollectraFile
 from collectra.gui.chat_api import ChatAPI
+from collectra.gui.geolocations import GeolocationAPI
 
 from . import run_log
 from .data_display import CollectraAnnotationNode, CollectraGraph, NodeDisplayValue
@@ -100,7 +101,7 @@ def _crashed_report(plan, error: BaseException):
     )
 
 
-class GUIBackend(ChatAPI):
+class GUIBackend(ChatAPI, GeolocationAPI):
     """
     API class exposed to JavaScript via pywebview.
 

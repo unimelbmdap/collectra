@@ -2342,7 +2342,22 @@
         .btn-secondary:hover {
             filter: brightness(1.1);
         }
-    </style>
+    
+        /* Map tab */
+        .map-tab-content { flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; gap: 6px; padding: 6px; }
+        .map-tab-bar { display: flex; align-items: center; gap: 10px; font-size: 0.9em; color: var(--app-fg-muted, #999); }
+        .map-tab-select { background: var(--app-surface, #121212); color: var(--app-fg, #ccc); border: 1px solid var(--app-border, #2a2a2a); border-radius: 4px; padding: 2px 6px; }
+        .map-tab-map { flex: 1 1 auto; min-height: 300px; border: 1px solid var(--app-border, #2a2a2a); border-radius: 4px; background: #1a1a1a; }
+
+        /* Geolocation map viewer */
+        .geo-view { display: flex; gap: 12px; height: 100%; min-height: 320px; }
+        .geo-map { flex: 1 1 auto; min-height: 320px; border: 1px solid var(--app-border, #2a2a2a); border-radius: 4px; background: #1a1a1a; }
+        .geo-panel { flex: 0 0 240px; overflow-y: auto; font-size: 0.9em; color: var(--app-fg, #ccc); }
+        .geo-panel-title { font-weight: 600; color: var(--app-fg-bright, #e6e6e6); margin-bottom: 6px; }
+        .geo-field { margin-bottom: 4px; overflow-wrap: anywhere; }
+        .geo-coverage { margin-top: 10px; color: var(--app-fg-muted, #999); }
+        @media (max-width: 700px) { .geo-view { flex-direction: column; } .geo-panel { flex-basis: auto; } }
+</style>
     <!-- Pinned, bundled GUI dependencies; no network access required. -->
     <link rel="stylesheet" href="vendor/fontawesome/css/all.min.css">
     <script src="openseadragon/openseadragon.min.js"></script>
@@ -2356,6 +2371,12 @@
     <link rel="stylesheet" href="vendor/easymde/dist/easymde.min.css">
     <script src="vendor/easymde/dist/easymde.min.js"></script>
     <script src="vendor/ag-grid-community/dist/ag-grid-community.min.js"></script>
+    <link rel="stylesheet" href="vendor/leaflet/dist/leaflet.css">
+    <script src="vendor/leaflet/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="vendor/leaflet.markercluster/dist/MarkerCluster.css">
+    <link rel="stylesheet" href="vendor/leaflet.markercluster/dist/MarkerCluster.Default.css">
+    <script src="vendor/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+    <script src="vendor/natural-earth/land-110m.js"></script>
     <!-- Pure node-click dispatch logic, unit tested in tests-js/ -->
     <script src="artefactDisplay.js"></script>
     <script src="displays/imageCrop.js"></script>
@@ -2366,6 +2387,7 @@
     <script src="displays/image.js"></script>
     <script src="displays/text.js"></script>
     <script src="displays/properties.js"></script>
+    <script src="displays/geolocation.js"></script>
 
     <script src="nodeColors.js"></script>
     <script src="deleteDialog.js"></script>
@@ -2473,6 +2495,12 @@
                 <button class="panel-toolbar-btn" id="chatToolbarBtn" onclick="openChatTab()" title="Chat with the assistant" aria-label="Chat with the assistant">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M2.5 3.5h11v7.5h-6.5l-3 2.5v-2.5h-1.5z"/>
+                    </svg>
+                </button>
+                <button class="panel-toolbar-btn" id="mapToolbarBtn" onclick="openMapTab()" title="Map of the pages' locations" aria-label="Map of the pages' locations">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M8 14.5s4.5-4.2 4.5-8a4.5 4.5 0 0 0-9 0c0 3.8 4.5 8 4.5 8z"/>
+                        <circle cx="8" cy="6.5" r="1.6"/>
                     </svg>
                 </button>
                 <button class="panel-toolbar-btn" id="exportCsvToolbarBtn" onclick="exportTableCsv()" title="Export table as CSV" aria-label="Export table as CSV">
@@ -3727,6 +3755,7 @@
 
                 currentFolderIndex = index;
                 updateNavButtons();
+                Object.values(panelControllers).forEach((c) => { if (c._mapView) c._mapView.setCurrent(index); });
 
                 items.forEach(item => item.classList.remove('active', 'loading'));
                 currentItem.classList.add('active');
@@ -4543,6 +4572,15 @@
                 onPanelTabsChanged(this);
             }
 
+            openMapKindTab() {
+                const existing = this.panel.tabs.find((t) => t.kind === 'map');
+                if (existing) { this.activateTab(existing.id); return; }
+                this.panel.addTab(new Tab({ id: 'tab' + (nextTabId++), nodeId: null, label: 'Map', kind: 'map' }));
+                this.renderTabStripView();
+                this.showActiveTabContent();
+                onPanelTabsChanged(this);
+            }
+
             closeTab(tabId) {
                 const closingTab = this.panel.getTab(tabId);
                 if (this.windowRef) {
@@ -4554,6 +4592,7 @@
                 if (closingTab && closingTab.kind === 'dag') this.destroyDagTab();
                 if (closingTab && closingTab.kind === 'table') this.destroyTableTab();
                 if (closingTab && closingTab.kind === 'chat') this.destroyChatTab();
+                if (closingTab && closingTab.kind === 'map') this.destroyMapTab();
                 this.showActiveTabContent();
                 onPanelTabsChanged(this);
             }
@@ -4563,6 +4602,20 @@
                 this.renderPager();
                 if (!tab || tab.kind !== 'table') this.hideTableTab();
                 if (!tab || tab.kind !== 'chat') this.hideChatTab();
+                if (!tab || tab.kind !== 'map') this.hideMapTab();
+                if (tab && tab.kind === 'map') {
+                    this.clearHeader();
+                    this.selectedNodeId = null;
+                    if (this.dagContainerEl) {
+                        this.dagContainerEl.style.display = 'none';
+                        if (this.contentEl) this.contentEl.style.display = 'flex';
+                    } else if (this.dagTabEls) {
+                        this.dagTabEls.contentEl.style.display = 'none';
+                    }
+                    this.renderMapTab();
+                    this.syncDagHighlights();
+                    return;
+                }
                 if (tab && tab.kind === 'chat') {
                     this.clearHeader();
                     this.selectedNodeId = null;
@@ -4777,6 +4830,42 @@
                 } else {
                     this._chatView.refresh();
                 }
+            }
+
+            // The map is drawn into its own element, like the chat's.
+            hideMapTab() {
+                if (this._mapEl) this._mapEl.style.display = 'none';
+            }
+
+            renderMapTab() {
+                if (!this.tableEls) return;
+                if (this.el.placeholder)  this.el.placeholder.style.display  = 'none';
+                if (this.el.imageDisplay) this.el.imageDisplay.style.display = 'none';
+                if (this.el.textDisplay)  this.el.textDisplay.style.display  = 'none';
+                if (this.el.contentDiv)   this.el.contentDiv.style.display   = 'none';
+                if (!this._mapEl) {
+                    this._mapEl = document.createElement('div');
+                    this._mapEl.className = 'map-tab-content';
+                    this.tableEls.contentEl.parentElement.appendChild(this._mapEl);
+                }
+                this._mapEl.style.display = 'flex';
+                if (!this._mapView) {
+                    this._mapView = createMapTab({
+                        rootEl: this._mapEl,
+                        api: window.pywebview.api,
+                        humanize: humanizeLabel,
+                        openPage: (index, label) => window.collectraOpenPage(index, label),
+                        currentIndex: currentFolderIndex,
+                    });
+                } else {
+                    this._mapView.setCurrent(currentFolderIndex);
+                    this._mapView.refresh();
+                }
+            }
+
+            destroyMapTab() {
+                if (this._mapView) { this._mapView.destroy(); this._mapView = null; }
+                if (this._mapEl) { this._mapEl.remove(); this._mapEl = null; }
             }
 
             destroyChatTab() {
@@ -5851,6 +5940,12 @@
             if (panel) await panel.openOrActivateTab(nodeId);
         }
 
+        // Opens a page from a pin on a map, then shows the same artefact there.
+        window.collectraOpenPage = async (index, label) => {
+            await loadCollectraFolder(index);
+            if (label) await selectNode(label);
+        };
+
         // "Open in New Tab" — adds nodeId as another tab in the focused
         // panel (or switches to it, if it's already open there), rather
         // than replacing whatever's currently active. This is the
@@ -5882,6 +5977,13 @@
         function openChatTab() {
             const panel = openingPanel();
             if (panel) panel.openChatKindTab();
+        }
+
+        // Toolbar map icon — opens the map of every page's geolocation in the
+        // focused panel, or switches to it if already open.
+        function openMapTab() {
+            const panel = openingPanel();
+            if (panel) panel.openMapKindTab();
         }
 
         // The artefact the curator is looking at, for the chat: the node shown
@@ -5931,6 +6033,7 @@
                 c._tableStale = true;
                 const tab = c.panel.getActiveTab();
                 if (tab && tab.kind === 'table') c.renderTableTab();
+                if (c._mapView) c._mapView.refresh();
             });
         }
 

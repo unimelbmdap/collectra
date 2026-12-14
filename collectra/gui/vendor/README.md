@@ -13,3 +13,9 @@ so it does not fetch additional dependencies at runtime.
 
 Bootstrap's `scss/` folder is bundled unmodified so that a pipeline's
 `theme: FILENAME.scss` can be compiled at load time (see collectra/gui/scss_theme.py).
+
+Leaflet and Leaflet.markercluster draw the Geolocation map (displays/geolocation.js).
+The map's tiles come from the tile server chosen on the map, not from here.
+natural-earth/land-110m.js is Natural Earth's 1:110m land GeoJSON with its
+coordinates rounded to 0.01 degrees, set as window.COLLECTRA_WORLD: the map's
+outline when no tiles can load (offline).

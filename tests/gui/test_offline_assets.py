@@ -40,7 +40,9 @@ def test_gui_asset_dependency_closure_is_local():
         if asset.suffix == ".css":
             css = asset.read_text()
             for reference in re.findall(r'url\(\s*["\']?([^\)"\']+)', css):
-                if reference.startswith("data:"):
+                # A fragment such as url(#default#VML) is an old IE
+                # behaviour, not a file.
+                if reference.startswith(("data:", "#")):
                     continue
                 assert not urlsplit(reference).scheme and not reference.startswith(
                     "//"

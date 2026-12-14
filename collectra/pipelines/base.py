@@ -118,18 +118,34 @@ class PreviousOutputs:
 
 
 class RunProgress:
-    """One overall bar for a multi-file run, with the file it is up to."""
+    """A task's progress through its inputs, with its position in the run."""
 
-    def __init__(self, progress, label: str, total: int, names=()):
+    def __init__(
+        self,
+        progress,
+        label: str,
+        total: int,
+        names=(),
+        *,
+        task_index=None,
+        task_total=None,
+    ):
         self.progress = progress
         self.label = label
         self.names = set(names)  # the tasks the label names
-        self.task = progress.add_task(f"[bold]{escape(label)}[/bold]", total=total)
+        self.prefix = (
+            f"[dim]Task {task_index} of {task_total}[/dim] · "
+            if task_index is not None and task_total is not None
+            else ""
+        )
+        self.task = progress.add_task(
+            f"{self.prefix}[bold]{escape(label)}[/bold]", total=total
+        )
 
     def status(self, text: str) -> None:
         self.progress.update(
             self.task,
-            description=f"[bold]{escape(self.label)}[/bold] [dim]·[/dim] {escape(text)}",
+            description=f"{self.prefix}[bold]{escape(self.label)}[/bold] [dim]·[/dim] {escape(text)}",
         )
 
     def file_done(self) -> None:
@@ -896,7 +912,12 @@ class Pipeline(LenientAttributes, BaseModel):
                 with progress if progress is not None else nullcontext():
                     self._run_progress = (
                         RunProgress(
-                            progress, f"{node.name} (files)", len(pages), [node.name]
+                            progress,
+                            node.name,
+                            len(pages),
+                            [node.name],
+                            task_index=index + 1,
+                            task_total=len(tasks),
                         )
                         if progress is not None
                         else None
@@ -1044,7 +1065,7 @@ class Pipeline(LenientAttributes, BaseModel):
         )
         if names:
             count = len(stage)
-            text = f"Running batch of {count} file{'s' if count != 1 else ''}"
+            text = f"Running batch of {count} input{'s' if count != 1 else ''}"
             # The bar's label already names the tasks being run.
             others = [name for name in names if name not in self._run_progress.names]
             if others:

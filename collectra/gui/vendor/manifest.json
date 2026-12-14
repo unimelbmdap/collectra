@@ -205,5 +205,43 @@
       "LICENSE",
       "dist/ag-grid-community.min.js"
     ]
+  },
+  {
+    "package": "leaflet",
+    "version": "1.9.4",
+    "license": "BSD-2-Clause",
+    "source": "https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz",
+    "files": [
+      "LICENSE",
+      "dist/leaflet.css",
+      "dist/leaflet.js",
+      "dist/images/layers-2x.png",
+      "dist/images/layers.png",
+      "dist/images/marker-icon-2x.png",
+      "dist/images/marker-icon.png",
+      "dist/images/marker-shadow.png"
+    ]
+  },
+  {
+    "package": "leaflet.markercluster",
+    "version": "1.5.3",
+    "license": "MIT",
+    "source": "https://registry.npmjs.org/leaflet.markercluster/-/leaflet.markercluster-1.5.3.tgz",
+    "files": [
+      "MIT-LICENCE.txt",
+      "dist/MarkerCluster.css",
+      "dist/MarkerCluster.Default.css",
+      "dist/leaflet.markercluster.js"
+    ]
+  },
+  {
+    "package": "natural-earth",
+    "version": "5.1.2",
+    "license": "Public domain",
+    "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_land.geojson",
+    "files": [
+      "LICENSE",
+      "land-110m.js"
+    ]
   }
 ]

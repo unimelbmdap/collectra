@@ -68,6 +68,19 @@ describe('a chat tab', () => {
     });
 });
 
+describe('a map tab', () => {
+    it('is saved and opened again, once', () => {
+        const map = panelWith([{ id: 'm', nodeId: null, label: 'Map', kind: 'map' }], 'm');
+        const saved = serializeArrangement({ bottom: map }, 'bottom', labelOf).panels.bottom;
+        expect(saved).toEqual({ active: 0, tabs: [{ kind: 'map' }] });
+
+        const panel = new Panel();
+        restorePanelTabs(panel, { active: 0, tabs: [{ kind: 'map' }, { kind: 'map' }] },
+            { makeId: () => 'tab1', instancesFor: () => [], labelFor: humanize });
+        expect(panel.tabs.map((t) => [t.kind, t.label])).toEqual([['map', 'Map']]);
+    });
+});
+
 describe('restorePanelTabs', () => {
     const spec = {
         active: 1,

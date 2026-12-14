@@ -76,5 +76,6 @@ if (typeof module !== 'undefined' && module.exports) {
     registerArtefactRenderer('image', require('./displays/image.js').renderImageArtefact);
     registerArtefactRenderer('text', require('./displays/text.js').renderTextArtefact);
     registerArtefactRenderer('properties', require('./displays/properties.js').renderPropertiesArtefact);
+    registerArtefactRenderer('geolocation', require('./displays/geolocation.js').renderGeolocationArtefact);
     module.exports = {displayArtefact, registerArtefactRenderer, disposeArtefactRenderer};
 }

@@ -119,11 +119,15 @@ class Geolocation(Artefact):
         return lines
 
     def display(self, context) -> dict:
-        # Until the map viewer: the fields in words.
+        """A map with this place and those of the other pages, drawn by the
+        GUI's displays/geolocation.js, beside its fields in words."""
         return {
-            "kind": "text",
-            "format": "plain",
-            "text": "\n".join(self.describe()),
-            "editable": False,
+            "kind": "geolocation",
+            "label": self.name,
             "target_id": self.id,
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "uncertainty_m": self.uncertainty_m,
+            "lines": self.describe(),
+            "page": str(context.directory),
         }
