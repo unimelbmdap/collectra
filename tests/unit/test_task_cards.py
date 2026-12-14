@@ -13,7 +13,14 @@ from tests.unit.registry_plugin import ShoutText, Undocumented
 from tests.unit.test_task_registry import public_task_names
 
 TASKS = sorted(public_task_names())
-ARTEFACT_TYPES = {"Image", "ImageCrop", "ImageSegmentation", "Text", "Link"}
+ARTEFACT_TYPES = {
+    "Image",
+    "ImageCrop",
+    "ImageSegmentation",
+    "Text",
+    "Link",
+    "Geolocation",
+}
 
 
 @pytest.fixture(scope="module")

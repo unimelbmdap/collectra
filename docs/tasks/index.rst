@@ -112,7 +112,9 @@ When a pipeline runs on multiple images or result folders, it follows the task
 DAG in topological order: each task processes every input before any of its
 successors starts. Starting at a named task includes only that task and its
 downstream tasks. Task-level ``run`` still runs only the selected task, and
-single-image runs continue to process that image through the workflow.
+single-image runs follow the same dependency order for that image. A task is
+executed once per page per run, including when ``--force`` replaces existing
+outputs at a join of several branches.
 
 Results are saved between tasks, so existing outputs can be resumed and are
 skipped unless ``--force`` is supplied. A failed task blocks its descendants on
@@ -147,6 +149,18 @@ asynchronous batch service for supported LLM tasks, potentially reducing cost
 but increasing turnaround time. It does not mean ordinary concurrent requests.
 Stop requests prevent later tasks and batches from starting; an in-flight
 prefetch finishes before control returns to the scheduler.
+
+A task can restrict the operating systems on which it executes with
+``platforms: [linux]`` (also ``darwin`` for macOS and ``win32`` for Windows).
+The default empty list allows every platform. The pipeline skips both prefetch
+and execution on other systems without saving a fabricated empty output, so a
+later run on a supported machine can fill in the missing result. Existing
+outputs remain available. This does not check installed backends or GPU access.
+
+Put ``save_usage: true`` in the pipeline's declaration to save per-task LLM
+usage to each page's ``usage.yaml`` without supplying ``--usage`` every time.
+Numbers accumulate across runs; the terminal summary still reports only the
+current run. This setting does not turn on provider batch APIs.
 
 Training tasks
 --------------

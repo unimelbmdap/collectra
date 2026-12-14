@@ -59,11 +59,18 @@ def test_a_task_is_registered_by_the_type_a_pipeline_file_gives_it(name):
     assert registry.load_task(name) is load_class_from_string(name)
 
 
-def test_the_entity_lookup_is_registered_as_a_resource():
-    loaded = registry.load_resource("collectra.EntityLookup")
+@pytest.mark.parametrize("name", ["collectra.EntityLookup", "collectra.GeoConverter"])
+def test_the_resources_are_registered(name):
+    loaded = registry.load_resource(name)
     assert issubclass(loaded, Resource)
-    assert loaded is load_class_from_string("collectra.EntityLookup")
-    assert list(registry.resource_entries()) == ["collectra.EntityLookup"]
+    assert loaded is load_class_from_string(name)
+
+
+def test_the_registered_resources():
+    assert list(registry.resource_entries()) == [
+        "collectra.EntityLookup",
+        "collectra.GeoConverter",
+    ]
 
 
 def test_entries_are_in_name_order():

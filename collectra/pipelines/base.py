@@ -739,7 +739,8 @@ class Pipeline(LenientAttributes, BaseModel):
         options = {
             "single": kwargs.pop("single", False),
             "files": kwargs.pop("files", []),
-            "usage": kwargs.pop("usage", False),
+            "usage": kwargs.pop("usage", False)
+            or bool(self.pipeline_metadata.get("save_usage", False)),
             "render": kwargs.pop("render", False),
             "force": kwargs.pop("force", False),
             "output": kwargs.pop("output", None),
@@ -798,7 +799,7 @@ class Pipeline(LenientAttributes, BaseModel):
         """
         files = options["files"]
         self._failures = []
-        if len(files) > 1 and not options["single"]:
+        if not options["single"]:
             self._process_task_files(starting_nodes, options)
             self._report_failures()
             return
@@ -852,17 +853,24 @@ class Pipeline(LenientAttributes, BaseModel):
         # Ingest/copy each input only once, then always resume its saved folder.
         pages = []
         refused = []
+        sources = {}
         for file_path in options["files"]:
             try:
                 _, folder = self._setup_file(starting_nodes, file_path, options)
                 pages.append(str(folder))
+                sources[str(folder)] = str(file_path)
             except Exception as error:
                 logger.error("Error preparing file: %s", error, exc_info=True)
                 refused.append(str(file_path))
                 self._run_errors.append(
                     (str(file_path), f"{type(error).__name__}: {error}")
                 )
-        stage_options = {**options, "output": None, "task_stage": True}
+        stage_options = {
+            **options,
+            "output": None,
+            "task_stage": True,
+            "requested_tasks": {node.name for node in starting_nodes},
+        }
         blocked: dict[str, set[str]] = defaultdict(set)
         notified = set()
         stopped = False
@@ -873,16 +881,25 @@ class Pipeline(LenientAttributes, BaseModel):
                 task = node.get_task()
                 self._apply_task_run_overrides(task, options["task_overrides"])
                 size = self._files_per_batch(task)
-                with Progress(
-                    SpinnerColumn(),
-                    TextColumn("{task.description}"),
-                    BarColumn(),
-                    MofNCompleteColumn(),
-                    TimeElapsedColumn(),
-                    TimeRemainingColumn(),
-                ) as progress:
-                    self._run_progress = RunProgress(
-                        progress, f"{node.name} (files)", len(pages), [node.name]
+                progress = (
+                    Progress(
+                        SpinnerColumn(),
+                        TextColumn("{task.description}"),
+                        BarColumn(),
+                        MofNCompleteColumn(),
+                        TimeElapsedColumn(),
+                        TimeRemainingColumn(),
+                    )
+                    if len(pages) > 1
+                    else None
+                )
+                with progress if progress is not None else nullcontext():
+                    self._run_progress = (
+                        RunProgress(
+                            progress, f"{node.name} (files)", len(pages), [node.name]
+                        )
+                        if progress is not None
+                        else None
                     )
                     for start in range(0, len(pages), size):
                         chunk = pages[start : start + size]
@@ -901,7 +918,8 @@ class Pipeline(LenientAttributes, BaseModel):
                                 if options.get("stop", _never)():
                                     stopped = True
                                     break
-                                self._run_progress.status(Path(page).name)
+                                if self._run_progress:
+                                    self._run_progress.status(Path(page).name)
                                 if node.name not in blocked[page]:
                                     try:
                                         self._process_single_file(
@@ -914,7 +932,10 @@ class Pipeline(LenientAttributes, BaseModel):
                                             exc_info=True,
                                         )
                                         self._run_errors.append(
-                                            (page, f"{type(error).__name__}: {error}")
+                                            (
+                                                sources.get(page, page),
+                                                f"{type(error).__name__}: {error}",
+                                            )
                                         )
                                         blocked[page].add(node.name)
                                         blocked[page].update(
@@ -929,7 +950,8 @@ class Pipeline(LenientAttributes, BaseModel):
                                         blocked[page].update(
                                             nx.descendants(flow, node.name)
                                         )
-                                self._run_progress.file_done()
+                                if self._run_progress:
+                                    self._run_progress.file_done()
                                 if index == len(tasks) - 1 and options.get("page_done"):
                                     options["page_done"](page)
                                     notified.add(page)
@@ -1081,7 +1103,11 @@ class Pipeline(LenientAttributes, BaseModel):
                 self._setup_file(nodes, file_path, options)
                 for node in nodes:
                     task = node.get_task()
-                    if not isinstance(task, Task) or self._files_per_batch(task) <= 1:
+                    if (
+                        not isinstance(task, Task)
+                        or task.skip_reason()
+                        or self._files_per_batch(task) <= 1
+                    ):
                         continue
                     if (
                         self._check_task_ready(node, single=options["single"])
@@ -1154,7 +1180,7 @@ class Pipeline(LenientAttributes, BaseModel):
         # A task stage must load the whole saved graph, including sibling
         # branches and link targets that are upstream of the current task.
         load_from = (
-            self._get_root_starting_nodes()
+            [*self._get_root_starting_nodes(), *starting_nodes]
             if options.get("task_stage")
             else starting_nodes
         )
@@ -1188,7 +1214,15 @@ class Pipeline(LenientAttributes, BaseModel):
             stop=options["stop"],
             task_overrides=options["task_overrides"],
         )
-        self._warn_unready_starting_tasks(starting_nodes, value)
+        requested = options.get("requested_tasks")
+        self._warn_unready_starting_tasks(
+            [
+                node
+                for node in starting_nodes
+                if requested is None or node.name in requested
+            ],
+            value,
+        )
 
     def plan_page_run(self, folder: Path, overwrite: bool = False) -> RunPlan:
         """Which tasks running this results folder would run, re-run or skip.
@@ -1463,7 +1497,10 @@ class Pipeline(LenientAttributes, BaseModel):
         other inputs, so only the tasks the run started from are reported.
         """
         for node in starting_nodes:
-            if node.status == NodeStatus.READY:
+            if (
+                node.status == NodeStatus.READY
+                or self._outcomes[str(value)].get(node.name, ("", ""))[0] == "skipped"
+            ):
                 continue
             missing = [
                 parent.name
@@ -1751,13 +1788,17 @@ class Pipeline(LenientAttributes, BaseModel):
             nodes: List of nodes to start populating from.
             **kwargs: Key-value pairs of input data to populate into matching nodes.
         """
+        visited = kwargs.pop("_visited", set())
         for node in nodes:
+            if node.name in visited:
+                continue
+            visited.add(node.name)
             if isinstance(node, ArtefactNode):
                 value = kwargs.get(node.name, None)
                 node.process(node.name, value, **kwargs)
 
             children = self.node_manager.get_children(node)
-            self._populate_active_paths(children, **kwargs)
+            self._populate_active_paths(children, _visited=visited, **kwargs)
 
     def _init_input_data(
         self,
@@ -1777,12 +1818,16 @@ class Pipeline(LenientAttributes, BaseModel):
         """
         self._reset_nodes()
         self.connect()
+        kwargs = {**kwargs, "_results_cache": {}}
+        loaded = set()
         for node in starting_nodes:
             parents = self.node_manager.get_parents_artefact(node)
             for parent in parents:
-                value = kwargs.get(parent.name, None)
-                parent.process(parent.name, value, **kwargs)
-        self._populate_active_paths(starting_nodes, **kwargs)
+                if parent.name not in loaded:
+                    value = kwargs.get(parent.name, None)
+                    parent.process(parent.name, value, **kwargs)
+                    loaded.add(parent.name)
+        self._populate_active_paths(starting_nodes, _visited=loaded, **kwargs)
         self._resolve_links()
 
     def _resolve_links(self) -> None:
@@ -1993,6 +2038,14 @@ class Pipeline(LenientAttributes, BaseModel):
         self, node: TaskNode, args: tuple, kwargs: dict, render: bool
     ):
         """Execute a single task node."""
+        reason = node.get_task().skip_reason()
+        if reason:
+            self._outcomes[str(kwargs.get("value", ""))][node.name] = (
+                "skipped",
+                reason,
+            )
+            logger.info("Skipping task '%s': %s", node.name, reason)
+            return
         ready = self._check_task_ready(node, single=kwargs.get("single", False))
         if ready != NodeStatus.READY:
             logger.info(f"[yellow]Task {node.name} is not ready, skipping.[/yellow]")

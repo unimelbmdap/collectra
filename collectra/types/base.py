@@ -1,4 +1,5 @@
 import uuid
+import copy
 from abc import abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar
@@ -39,6 +40,21 @@ def _join_names(names: list[str]) -> str:
     if len(names) < 2:
         return "".join(names)
     return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _is_artefact_entry(item) -> bool:
+    """Whether a results entry is an artefact: one with a ``type`` and its
+    ``data`` or ``path``, a Link, or one whose type is an artefact class that
+    keeps its content in fields of its own (such as a Geolocation)."""
+    if not isinstance(item, dict) or "type" not in item:
+        return False
+    if "data" in item or "path" in item or str(item["type"]).endswith(".Link"):
+        return True
+    try:
+        cls_ = load_class_from_string(str(item["type"]))
+    except Exception:  # not a class path: a value that happens to have a type
+        return False
+    return isinstance(cls_, type) and issubclass(cls_, Artefact)
 
 
 class ArtefactCommands:
@@ -571,78 +587,76 @@ class ArtefactNode(Node):
             with change_dir(value):
                 try:
                     result_file = Path("results.yaml")
-                    with open(result_file, "r") as f:
-                        results: dict = yaml.safe_load(f)
-                        partition = pop_header(results, source=value).partition
-                        if key not in results:
-                            # Normal when the task producing this node hasn't run yet.
-                            logger.info(
-                                "No %s yet in %s; it will be created when its task runs.",
-                                key,
-                                value.name,
-                            )
-                            return
-                        data = results[key]
-                        if not data:
-                            # Key exists but empty — pipeline processed it, found nothing
-                            self.status = NodeStatus.READY
-                            return
-                        data = data if isinstance(data, list) else [data]
-                        for item in data:
-                            primitive_type = False
-                            try:
-                                primitive_type = not isinstance(item, dict) or not (
-                                    "type" in item
-                                    and (
-                                        "path" in item
-                                        or "data" in item
-                                        or item["type"].endswith(".Link")
-                                    )
+                    cache = kwargs.get("_results_cache")
+                    result_path = result_file.resolve()
+                    if cache is not None and result_path in cache:
+                        results = cache[result_path]
+                    else:
+                        with open(result_file, "r") as f:
+                            results = yaml.safe_load(f)
+                        if cache is not None:
+                            cache[result_path] = results
+                    partition = peek_header(results, source=value).partition
+                    if key not in results:
+                        # Normal when the task producing this node hasn't run yet.
+                        logger.info(
+                            "No %s yet in %s; it will be created when its task runs.",
+                            key,
+                            value.name,
+                        )
+                        return
+                    data = results[key]
+                    if not data:
+                        # Key exists but empty — pipeline processed it, found nothing
+                        self.status = NodeStatus.READY
+                        return
+                    data = data if isinstance(data, list) else [data]
+                    for item in data:
+                        item = copy.deepcopy(item)
+                        primitive_type = False
+                        try:
+                            primitive_type = not _is_artefact_entry(item)
+                            if primitive_type:
+                                raise ValueError(
+                                    f"Item must be a complex type with 'type' and ('path' or 'data')"
                                 )
-                                if primitive_type:
-                                    raise ValueError(
-                                        f"Item must be a complex type with 'type' and ('path' or 'data')"
-                                    )
-                                cls_ = load_class_from_string(item.pop("type"))
-                                if not (
-                                    skip_type_check or ensemble
-                                ) and not self.check_type(cls_):
-                                    raise TypeError(
-                                        f"{cls_} is not a subclass or not defined in {self.types}"
-                                    )
-                                item["name"] = key
-                                if (
-                                    "data" not in item
-                                    and "path" in item
-                                    and "path" not in cls_.model_fields
-                                ):
-                                    item["data"] = item.pop("path")
-                                if "parents" in item and not isinstance(
-                                    item["parents"], list
-                                ):
-                                    item["parents"] = [item["parents"]]
-                                if (
-                                    partition is not None
-                                    and "partition" in cls_.all_attributes()
-                                ):
-                                    item["partition"] = partition
-                                if ensemble:
-                                    self._create_ensemble_instances(value, cls_, **item)
-                                else:
-                                    self._create_instance(
-                                        cls_, source_file=value, **item
-                                    )
-                            except Exception as e:
-                                if not primitive_type:
-                                    logger.error(
-                                        "Error processing item in %s: %s",
-                                        self.name,
-                                        e,
-                                        exc_info=True,
-                                    )
-                                else:
-                                    self._create_instances(name=key, data=str(item))
-
+                            cls_ = load_class_from_string(item.pop("type"))
+                            if not (
+                                skip_type_check or ensemble
+                            ) and not self.check_type(cls_):
+                                raise TypeError(
+                                    f"{cls_} is not a subclass or not defined in {self.types}"
+                                )
+                            item["name"] = key
+                            if (
+                                "data" not in item
+                                and "path" in item
+                                and "path" not in cls_.model_fields
+                            ):
+                                item["data"] = item.pop("path")
+                            if "parents" in item and not isinstance(
+                                item["parents"], list
+                            ):
+                                item["parents"] = [item["parents"]]
+                            if (
+                                partition is not None
+                                and "partition" in cls_.all_attributes()
+                            ):
+                                item["partition"] = partition
+                            if ensemble:
+                                self._create_ensemble_instances(value, cls_, **item)
+                            else:
+                                self._create_instance(cls_, source_file=value, **item)
+                        except Exception as e:
+                            if not primitive_type:
+                                logger.error(
+                                    "Error processing item in %s: %s",
+                                    self.name,
+                                    e,
+                                    exc_info=True,
+                                )
+                            else:
+                                self._create_instances(name=key, data=str(item))
                 except Exception as e:
                     logger.error(
                         "Error loading data for %s from %s: %s",
@@ -735,14 +749,7 @@ class ArtefactNode(Node):
                         )
                     value = value if isinstance(value, list) else [value]
                     for item in value:
-                        if not isinstance(item, dict) or not (
-                            "type" in item
-                            and (
-                                "data" in item
-                                or "path" in item
-                                or item["type"].endswith(".Link")
-                            )
-                        ):
+                        if not _is_artefact_entry(item):
                             continue
                         cls_ = load_class_from_string(item.pop("type"))
                         match = False

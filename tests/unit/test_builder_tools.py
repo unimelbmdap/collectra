@@ -92,7 +92,8 @@ def test_describe_task_gives_the_whole_card(tools):
 
 def test_resource_types(tools):
     assert tools.list_resource_types() == [
-        {"type": "collectra.EntityLookup", "summary": ANY}
+        {"type": "collectra.EntityLookup", "summary": ANY},
+        {"type": "collectra.GeoConverter", "summary": ANY},
     ]
     card = tools.describe_resource_type("collectra.EntityLookup")
     assert "id_column" in card["settings"]["properties"]

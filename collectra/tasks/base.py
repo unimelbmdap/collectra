@@ -10,10 +10,11 @@ Classes:
 __all__ = ["MANY", "Many", "Task", "TaskNode", "flatten_entry", "split_input"]
 
 import inspect
+import sys
 import re
 from itertools import product
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Generic
+from typing import Annotated, Any, ClassVar, Generic, Literal
 
 from cappa import Arg
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -107,6 +108,12 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
         "channels), combine the views after each is looked at, for task types "
         "that support it.",
     )
+    platforms: list[Literal["linux", "darwin", "win32"]] = Field(
+        default_factory=list,
+        description="Operating systems on which this task runs: linux, darwin "
+        "(macOS), or win32. Empty allows every platform. Skipped tasks do not "
+        "save empty outputs, so they can run on a supported machine later.",
+    )
     batch_size: int = Field(
         default=1,
         ge=1,
@@ -142,6 +149,12 @@ class Task(LenientAttributes, EntityMixin, BaseModel, Generic[T]):
         if self.description == self.docstring_description():
             ignore.add("description")  # derived, so not worth saving
         return ignore
+
+    def skip_reason(self) -> str:
+        """Why the pipeline should skip this task on this computer, if anything."""
+        if self.platforms and sys.platform not in self.platforms:
+            return f"configured for {', '.join(self.platforms)}; this computer is {sys.platform}"
+        return ""
 
     def validate_resources(self, resources: dict[str, Any]) -> None:
         """Check that the pipeline resources this task refers to exist.

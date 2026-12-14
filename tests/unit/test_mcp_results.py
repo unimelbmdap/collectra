@@ -196,6 +196,49 @@ def test_a_parent_the_page_does_not_have_is_left_out(results, folder):
     assert [f["page"] for f in found] == ["c.dsc"]
 
 
+def test_a_geolocation_is_read_as_its_text_and_its_fields(results, folder):
+    page = write_page(
+        folder,
+        "c",
+        place={
+            "type": "collectra.Geolocation",
+            "id": "place",
+            "parents": "summary",
+            "latitude": -37.8136,
+            "longitude": 144.9631,
+            "verbatim": "37°48'49\"S 144°57'47\"E",
+        },
+    )
+    [place] = [a for a in results.read(page)["artefacts"] if a["id"] == "place"]
+    assert place["value"] == "-37.8136, 144.9631"
+    assert place["geolocation"] == {
+        "latitude": -37.8136,
+        "longitude": 144.9631,
+        "datum": "WGS84",
+        "uncertainty_m": None,
+        "verbatim": "37°48'49\"S 144°57'47\"E",
+        "method": "",
+    }
+    found = results.find(folder, "place", "-37.81")
+    assert [f["page"] for f in found] == ["c.dsc"]
+
+
+def test_a_geolocation_that_cannot_be_on_the_earth_says_why(results, folder):
+    page = write_page(
+        folder,
+        "c",
+        place={
+            "type": "collectra.Geolocation",
+            "id": "place",
+            "latitude": 137.8,
+            "longitude": 1,
+        },
+    )
+    [place] = [a for a in results.read(page)["artefacts"] if a["id"] == "place"]
+    assert "value" not in place
+    assert "latitude" in place["problem"]
+
+
 def test_an_image_artefact_is_given_as_an_image(results, folder):
     data, format = results.image(folder / "a.dsc", "crop")
     image = PILImage.open(io.BytesIO(data))

@@ -73,3 +73,27 @@ def test_a_run_without_llm_calls_prints_no_summary(tmp_path, files, capsys):
     build(tmp_path, batch_size=1).cli_run([str(path) for path in files])
     assert "LLM usage" not in capsys.readouterr().out
     EVENTS.clear()
+
+
+def test_pipeline_can_save_usage_by_default(tmp_path, files, monkeypatch):
+    from collectra.tasks.llms import LLM
+
+    def run(self, image: Image) -> Text:
+        self.model = "claude-haiku-5-5"
+        LLM._record_usage(
+            self,
+            RunUsage(
+                input_tokens=100, output_tokens=10, requests=1, cost=Decimal("0.001")
+            ),
+        )
+        return Text(
+            name=self.get_output_name(), data=f"page {Path(image.get_path()).stem}"
+        )
+
+    monkeypatch.setattr(Describe, "run", run)
+    p = build(tmp_path, batch_size=1)
+    p.pipeline_metadata["save_usage"] = True
+    p.run(files=files)
+    assert all(
+        (Path(path).with_suffix(".stg") / "usage.yaml").exists() for path in files
+    )

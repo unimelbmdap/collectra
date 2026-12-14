@@ -22,7 +22,10 @@ from collectra.commons.files import CollectraFile
 from collectra.display import DisplayContext
 from collectra.evaluator.detection import read_outcomes_csv
 from collectra.gui.data_display import CollectraGraph
+from pydantic import ValidationError
+
 from collectra.types.base import ArtefactNode
+from collectra.types.geolocation import Geolocation
 from collectra.types.images import Image
 from collectra.types.texts import Text
 from collectra.utils import load_class_from_string, resolve_files
@@ -171,6 +174,8 @@ class PipelineResults:
                 entry["value"] = self._text(context, records, node_id)
             elif kind is Image:
                 entry["image"] = True
+            elif kind is Geolocation:
+                entry.update(self._geolocation(records[node_id]))
             artefacts.append(entry)
         return {
             "page": page.name,
@@ -449,10 +454,24 @@ class PipelineResults:
             cls_ = load_class_from_string(type_path)
         except Exception:
             return None  # an unknown type is neither a text nor an image
-        for kind in (Text, Image):
+        for kind in (Text, Image, Geolocation):
             if isinstance(cls_, type) and issubclass(cls_, kind):
                 return kind
         return None
+
+    @staticmethod
+    def _geolocation(record: dict) -> dict:
+        """A geolocation's text and fields, or why it cannot be on the earth."""
+        keys = ("latitude", "longitude", "datum", "uncertainty_m", "verbatim", "method")
+        given = {key: record[key] for key in keys if key in record}
+        try:
+            point = Geolocation(name=record.get("label", ""), **given)
+        except ValidationError as error:
+            return {"problem": f"not a valid geolocation: {error}"}
+        return {
+            "value": point(),
+            "geolocation": {key: getattr(point, key) for key in keys},
+        }
 
     @staticmethod
     def _text(context: DisplayContext, records: dict, node_id: str) -> str:

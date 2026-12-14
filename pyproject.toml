@@ -49,6 +49,7 @@ dependencies = [
     "keyring>=25.0.0",
     "mcp (>=2.3.0)",
     "ruamel.yaml (>=0.18)",
+    "pyproj>=3.7",
 ]
 
 [project.optional-dependencies]
@@ -137,6 +138,7 @@ utils = "utils.main:app"
 [project.entry-points."collectra.tasks"]
 "collectra.BarcodeReader" = "collectra.tasks.barcode:BarcodeReader"
 "collectra.ConcatenateText" = "collectra.tasks.text:ConcatenateText"
+"collectra.GeolocationConverter" = "collectra.tasks.geolocation:GeolocationConverter"
 "collectra.ImageClassifierHuggingFace" = "collectra.tasks.image_classifier.huggingface:ImageClassifierHuggingFace"
 "collectra.ImageClassifierTorchvision" = "collectra.tasks.image_classifier.torchvision:ImageClassifierTorchvision"
 "collectra.ImageClassifierYOLO" = "collectra.tasks.image_classifier.yolo:ImageClassifierYOLO"
@@ -157,6 +159,7 @@ utils = "utils.main:app"
 
 [project.entry-points."collectra.resources"]
 "collectra.EntityLookup" = "collectra.resources.entity_lookup:EntityLookup"
+"collectra.GeoConverter" = "collectra.resources.geo_converter:GeoConverter"
 
 [project.entry-points."collectra.examples"]
 "collectra" = "collectra.examples"
