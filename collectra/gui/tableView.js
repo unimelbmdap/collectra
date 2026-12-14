@@ -8,21 +8,56 @@
 // Column definitions: the page's name, pinned on the left, then one column
 // per text artefact label. humanize(label) is the header text. ctx (from the
 // view) says which cells are in the selected range and which can be edited.
-function tableColumnDefs(columns, humanize, ctx = {}) {
+function tableColumnDefs(columns, humanize, ctx = {}, parts = {}) {
     return [
         { field: 'name', headerName: 'File', pinned: 'left', width: 200, minWidth: 120, cellClass: 'table-file-cell', cellClassRules: cellClasses(ctx) },
-        ...columns.map((label) => ({
-            field: label,
-            headerName: humanize(label),
-            tooltipValueGetter: (params) => cellTooltip(params, label, humanize(label)),
-            flex: 1,
-            minWidth: 180,
-            cellClass: 'table-text-cell',
-            cellClassRules: { ...cellClasses(ctx), 'table-cell-locked': (params) => !!lockedReason(params.data, label) },
-            editable: ctx.isEditable ? (params) => ctx.isEditable(params.data, label) : false,
-            cellEditorSelector: cellEditorFor,
-        })),
+        ...columns.map((label) => {
+            const header = tableHeader(label, parts, humanize);
+            const numeric = !!(parts[label] && parts[label].numeric);
+            return {
+                field: label,
+                headerName: header,
+                tooltipValueGetter: (params) => cellTooltip(params, label, header),
+                flex: 1,
+                minWidth: numeric ? 120 : 180,
+                cellClass: 'table-text-cell',
+                cellClassRules: {
+                    ...cellClasses(ctx),
+                    'table-cell-locked': (params) => !!lockedReason(params.data, label),
+                    'table-cell-problem': (params) => !!problemWith(params.data, label),
+                },
+                editable: ctx.isEditable ? (params) => ctx.isEditable(params.data, label) : false,
+                cellEditorSelector: cellEditorFor,
+                ...(numeric ? { type: 'rightAligned', comparator: compareNumbers } : {}),
+            };
+        }),
     ];
+}
+
+// A column's header: the artefact's label, and its column when it has
+// several, such as a geolocation's "Place latitude".
+function tableHeader(key, parts, humanize) {
+    const part = parts && parts[key];
+    return part ? `${humanize(part.label)} ${part.column}` : humanize(key);
+}
+
+// Sorts numbers as numbers, and what is not one (several values, or none)
+// after them.
+function compareNumbers(a, b) {
+    const number = (value) => (value === '' || value == null || !isFinite(Number(value)) ? null : Number(value));
+    const x = number(a);
+    const y = number(b);
+    if (x === null || y === null) {
+        if (x !== null) return -1;
+        if (y !== null) return 1;
+        return (a ? 0 : 1) - (b ? 0 : 1); // empty cells last of all
+    }
+    return x - y;
+}
+
+// What is wrong with a saved value, such as a latitude off the earth.
+function problemWith(data, label) {
+    return data && data.__problems ? data.__problems[label] : undefined;
 }
 
 // Why a cell with text cannot be edited, or undefined: {kind: 'several', count} or {kind: 'cut'}.
@@ -32,6 +67,8 @@ function lockedReason(data, label) {
 
 // The tooltip: the reason when the cell is locked, else the text itself.
 function cellTooltip(params, label, header) {
+    const problem = problemWith(params.data, label);
+    if (problem) return `${problem}. Type a new value to put it right.`;
     const why = lockedReason(params.data, label);
     if (why && why.kind === 'several') return `This cell holds ${why.count} texts. Edit them on the ${header} tab.`;
     if (why) return `This text is too long to edit here. Edit it on the ${header} tab.`;
@@ -183,7 +220,7 @@ function isEditableCell(data, label) {
 //  onStatus(text)   a line to tell the user what a paste did.
 function createTableView({
     gridEl, agGridLib = window.agGrid, humanize = (label) => label,
-    onSelect, onEdit, onStatus, focusDelayMs = 150,
+    onSelect, onEdit, onStatus, onReload, focusDelayMs = 150,
 }) {
     let focusTimer = null;
     let rows = [];
@@ -275,11 +312,20 @@ function createTableView({
             });
         }
         if (onStatus) {
-            const skipped = readOnly + result.skipped.length;
             const parts = [`Saved ${result.saved.length} cell${result.saved.length === 1 ? '' : 's'}`];
-            if (skipped) parts.push(`skipped ${skipped} that cannot be edited`);
+            if (readOnly) parts.push(`skipped ${readOnly} that cannot be edited`);
+            if (result.skipped.length) {
+                const reason = result.skipped[0].reason;
+                parts.push(`${result.skipped.length} not saved${reason ? `: ${reason}` : ''}`);
+            }
             onStatus(parts.join(' · '));
         }
+        const fixed = result.saved.some(({ index, label }) => {
+            let wrong = false;
+            api.forEachNode((node) => { if (node.data.index === index && problemWith(node.data, label)) wrong = true; });
+            return wrong;
+        });
+        if (fixed && onReload) onReload();
     };
 
     const rangeText = () => {
@@ -358,21 +404,23 @@ function createTableView({
             const label = event.colDef.field;
             const result = await onEdit([{ index: event.data.index, label, text: event.newValue == null ? '' : String(event.newValue) }]);
             if (!result.saved.length) event.node.setData({ ...event.data, [label]: event.oldValue }); // not saved: put it back
-            if (onStatus) onStatus(result.saved.length ? 'Saved 1 cell' : 'Could not save that cell');
+            const reason = result.skipped.length && result.skipped[0].reason;
+            if (onStatus) onStatus(result.saved.length ? 'Saved 1 cell' : reason ? `Not saved: ${reason}` : 'Could not save that cell');
+            if (result.saved.length && problemWith(event.data, label) && onReload) onReload();
         },
     });
 
     return {
         api,
         // Replaces the data and highlights the current page's row.
-        setData({ columns: labels, rows: newRows }, currentIndex) {
+        setData({ columns: labels, rows: newRows, parts = {} }, currentIndex) {
             rows = newRows;
             range = null;
             textLabels = labels;
             matches = [];
             matchKeys = new Set();
             currentMatchKey = null;
-            api.setGridOption('columnDefs', tableColumnDefs(labels, humanize, ctx));
+            api.setGridOption('columnDefs', tableColumnDefs(labels, humanize, ctx, parts));
             api.setGridOption('rowData', rows);
             select(currentIndex);
         },
@@ -420,7 +468,7 @@ function createTableView({
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
-        tableColumnDefs, tableRowIndex, tableTheme, createTableView, cellEditorFor,
+        tableColumnDefs, tableHeader, compareNumbers, tableRowIndex, tableTheme, createTableView, cellEditorFor,
         parseClipboard, formatClipboard, rangeBounds, pasteTargets, isEditableCell, findTableMatches,
     };
 }

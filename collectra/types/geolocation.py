@@ -10,9 +10,9 @@ A ``Geolocation`` is usually converted from what a label says (kept as
 from __future__ import annotations
 
 import math
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, ValidationError
 
 from .base import Artefact
 
@@ -41,6 +41,12 @@ Longitude = Annotated[
 ]
 
 
+_COLUMNS = {
+    "latitude": (Latitude, "Latitude", 90),
+    "longitude": (Longitude, "Longitude", 180),
+}
+
+
 def _decimal(value: float) -> str:
     return f"{value:.{DECIMALS}f}".rstrip("0").rstrip(".")
 
@@ -54,7 +60,21 @@ def _dms(value: float, positive: str, negative: str) -> str:
     return f"{degrees}°{minutes:02d}′{seconds:02d}″ {side}"
 
 
-class Geolocation(Artefact):
+class CoordinateCandidate(BaseModel):
+    latitude: Latitude
+    longitude: Longitude
+    interpretation: str
+
+
+class CoordinateReview(BaseModel):
+    coordinate_review_status: Literal[
+        "converted_directly", "converted_with_assumptions", "needs_review"
+    ] = "converted_directly"
+    coordinate_review_reason: str = ""
+    coordinate_candidates: list[CoordinateCandidate] = Field(default_factory=list)
+
+
+class Geolocation(Artefact, CoordinateReview):
     """A decimal latitude and longitude, with what the label said and how it
     was converted."""
 
@@ -73,6 +93,39 @@ class Geolocation(Artefact):
 
     def __call__(self) -> str:
         return f"{_decimal(self.latitude)}, {_decimal(self.longitude)}"
+
+    tabular_columns = ("latitude", "longitude")
+    tabular_numeric = True
+
+    def tabular(self) -> dict[str, str]:
+        return {
+            "latitude": _decimal(self.latitude),
+            "longitude": _decimal(self.longitude),
+        }
+
+    def from_tabular(self, column: str, text: str) -> Geolocation:
+        if column not in _COLUMNS:
+            raise ValueError(f"A geolocation has no column {column!r} in the table")
+        kind, name, limit = _COLUMNS[column]
+        if not str(text).strip():
+            raise ValueError(f"A geolocation needs a {column}")
+        try:
+            if not math.isfinite(float(_number(text))):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{name} must be a number of degrees") from None
+        try:
+            value = TypeAdapter(kind).validate_python(text)
+        except ValidationError:  # a number, so it is out of range
+            raise ValueError(f"{name} must be between −{limit} and {limit}") from None
+        if value == getattr(self, column):
+            return self
+        note = f"{column} edited in the table"
+        method = self.method or ""
+        if note not in method:
+            method = f"{method}; {note}" if method else note
+        changed = self.model_copy(update={column: value, "method": method})
+        return changed
 
     def dms(self) -> tuple[str, str]:
         """The latitude and longitude in degrees, minutes and seconds."""
@@ -95,6 +148,9 @@ class Geolocation(Artefact):
 
     def serialize(self) -> dict:
         serialized = super().serialize()
+        serialized["coordinate_candidates"] = [
+            c.model_dump() for c in self.coordinate_candidates
+        ]
         for empty in ("uncertainty_m", "verbatim", "method"):
             if serialized.get(empty) in (None, ""):
                 serialized.pop(empty, None)
@@ -108,6 +164,17 @@ class Geolocation(Artefact):
             f"Longitude: {_decimal(self.longitude)} ({east})",
             f"Datum: {self.datum}",
         ]
+        if self.coordinate_review_status != "converted_directly":
+            lines.append(
+                "Coordinate status: " + self.coordinate_review_status.replace("_", " ")
+            )
+            lines.append(self.coordinate_review_reason)
+        if self.coordinate_review_status == "needs_review":
+            lines.append("Provisional interpretation; not a confirmed position.")
+        for candidate in self.coordinate_candidates:
+            lines.append(
+                f"Possible {candidate.interpretation}: {candidate.latitude:.6f}, {candidate.longitude:.6f}"
+            )
         if self.uncertainty_m is not None:
             metres = self.uncertainty_m
             said = f"{metres / 1000:g} km" if metres >= 1000 else f"{metres:g} m"
@@ -122,6 +189,7 @@ class Geolocation(Artefact):
         """A map with this place and those of the other pages, drawn by the
         GUI's displays/geolocation.js, beside its fields in words."""
         return {
+            **self.model_dump(include=set(CoordinateReview.model_fields)),
             "kind": "geolocation",
             "label": self.name,
             "target_id": self.id,

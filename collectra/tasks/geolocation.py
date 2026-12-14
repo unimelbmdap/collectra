@@ -188,6 +188,11 @@ geolocation_converter:
         method = conversion.method
         if conversion.verbatim != verbatim:
             method += f'; read as "{conversion.verbatim}"'
-        return conversion.model_copy(
-            update={"verbatim": verbatim, "method": method}
-        ).geolocation(self.get_output_name())
+        updates = {"verbatim": verbatim, "method": method}
+        if conversion.verbatim != verbatim:
+            updates["coordinate_review_status"] = "needs_review"
+            updates["coordinate_review_reason"] = (
+                conversion.coordinate_review_reason
+                + f' Model read the original coordinates as "{conversion.verbatim}"; check against the label.'
+            ).strip()
+        return conversion.model_copy(update=updates).geolocation(self.get_output_name())

@@ -115,6 +115,13 @@ class GeolocationAPI:
                         "longitude": found.longitude,
                         "uncertainty_m": found.uncertainty_m,
                         "verbatim": found.verbatim,
+                        "method": found.method,
+                        "datum": found.datum,
+                        "coordinate_review_status": found.coordinate_review_status,
+                        "coordinate_review_reason": found.coordinate_review_reason,
+                        "coordinate_candidates": [
+                            c.model_dump() for c in found.coordinate_candidates
+                        ],
                     }
                 )
         url = os.environ.get(TILES_VARIABLE, "").strip()

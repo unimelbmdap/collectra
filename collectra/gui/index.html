@@ -541,6 +541,10 @@
             outline: 2px solid rgb(var(--app-secondary-rgb, 181, 137, 0));
             outline-offset: -2px;
         }
+        .table-tab-grid .table-cell-problem {
+            box-shadow: inset 0 0 0 1px rgba(220, 80, 60, 0.85);
+            background: rgba(220, 80, 60, 0.12);
+        }
         .table-tab-grid .table-cell-locked {
             color: var(--app-fg-muted, #657b83);
             font-style: italic;
@@ -4744,6 +4748,8 @@
                         onEdit: (edits) => this.saveTableEdits(edits),
                         // Runs once the grid has the new text.
                         onStatus: (text) => { this.showTableStatus(text); rerunArtefactSearch(); },
+                        // A value marked as wrong was put right: show what is still wrong.
+                        onReload: () => { this._tableStale = true; this.renderTableTab(); },
                     });
                     this._tableStale = true;
                 }
@@ -6015,9 +6021,9 @@
         async function exportTableCsv() {
             const status = (text) => Object.values(panelControllers).forEach((c) => c.showTableStatus(text));
             try {
-                const columns = (await window.pywebview.api.get_table_data(0)).columns || [];
+                const table = await window.pywebview.api.get_table_data(0);
                 const headers = {};
-                columns.forEach((label) => { headers[label] = humanizeLabel(label); });
+                (table.columns || []).forEach((key) => { headers[key] = tableHeader(key, table.parts || {}, humanizeLabel); });
                 const result = await window.pywebview.api.export_table_csv(headers);
                 if (result.success) status('Exported ' + result.path);
                 else if (!result.cancelled) alert('Export failed: ' + (result.error || 'unknown error'));

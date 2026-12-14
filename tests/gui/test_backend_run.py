@@ -440,7 +440,11 @@ def test_table_edit_of_the_running_page_is_skipped(tmp_path, pipeline, page):
     assert backend.load_yaml(str(page / "results.yaml"))["success"]
     assert backend.start_run()["success"]
     wait_started(pipeline)
-    with patch.object(backend, "_page_text_nodes", return_value={"words": ["words"]}):
+    from collectra.types.texts import Text
+
+    with patch.object(
+        backend, "_page_tabular_nodes", return_value={"words": [("words", Text)]}
+    ):
         result = backend.set_table_cells(
             [{"index": 0, "label": "words", "text": "typed"}]
         )

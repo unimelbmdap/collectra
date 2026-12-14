@@ -70,7 +70,24 @@ def test_each_page_with_a_geolocation_of_the_label_is_a_point(backend, pages):
     found = backend.get_geolocations("place")
     assert found["success"] is True
     assert found["label"] == "place" and found["total"] == 5
-    assert found["points"] == [
+    assert all(
+        p["coordinate_review_status"] == "converted_directly" for p in found["points"]
+    )
+    assert [
+        {
+            k: v
+            for k, v in p.items()
+            if k
+            not in {
+                "method",
+                "datum",
+                "coordinate_review_status",
+                "coordinate_review_reason",
+                "coordinate_candidates",
+            }
+        }
+        for p in found["points"]
+    ] == [
         {
             "index": 0,
             "page": "a.plc",
@@ -211,3 +228,14 @@ def test_a_pipeline_that_cannot_connect_lists_none(tmp_path, monkeypatch):
         "success": True,
         "labels": [],
     }
+
+
+def test_map_exposes_review_reason_and_both_candidates(backend, pages):
+    from collectra.resources.geo_converter import GeoConverter
+
+    found = GeoConverter(name="geo").convert("0.50N-11.10E").geolocation("place")
+    (pages[0] / "results.yaml").write_text(yaml.safe_dump({"place": found.serialize()}))
+    point = backend.get_geolocations("place")["points"][0]
+    assert point["coordinate_review_status"] == "needs_review"
+    assert "convention" in point["coordinate_review_reason"]
+    assert len(point["coordinate_candidates"]) == 2

@@ -101,6 +101,37 @@ def _crashed_report(plan, error: BaseException):
     )
 
 
+def _tabular_type(cls_) -> bool:
+    """Whether an artefact type has columns in the table."""
+    from collectra.types.base import Artefact
+
+    return (
+        isinstance(cls_, type)
+        and issubclass(cls_, Artefact)
+        and bool(cls_.tabular_columns)
+    )
+
+
+def _column_key(label: str, column: str) -> str:
+    """A table column's key: the label alone, or the label and its column."""
+    return f"{label}:{column}" if column else label
+
+
+def _column_parts(label: str, cls_: type) -> dict[str, dict]:
+    """Each column key of a label that has a column name, with its label,
+    column and whether it holds numbers, for the table view's headers and
+    sorting. A label's only, unnamed column (a text's) needs none."""
+    return {
+        _column_key(label, column): {
+            "label": label,
+            "column": column,
+            "numeric": cls_.tabular_numeric,
+        }
+        for column in cls_.tabular_columns
+        if column
+    }
+
+
 class GUIBackend(ChatAPI, GeolocationAPI):
     """
     API class exposed to JavaScript via pywebview.
@@ -2300,53 +2331,134 @@ class GUIBackend(ChatAPI, GeolocationAPI):
         matches.sort(key=lambda match: ranks.get(match["label"], len(ranks)))
         return {"success": True, "matches": matches}
 
-    def _text_artefact_labels(self) -> list[str]:
-        """The pipeline's text artefact labels, in the order the pipeline reads."""
+    def _tabular_artefact_labels(self) -> dict[str, type]:
+        """The pipeline's artefacts whose type has columns in the table
+        (``Artefact.tabular_columns``), such as texts and geolocations, by
+        label, in the order the pipeline reads."""
         from collectra.types.base import ArtefactNode
-        from collectra.types.texts import Text
 
+        found: dict[str, type] = {}
         try:
             self._pipeline._ensure_workflow_connected()  # builds the nodes
             manager = self._pipeline.node_manager
-            labels = []
             for name in manager.get_node_names():
                 node = manager.resolve_node(name)
-                if isinstance(node, ArtefactNode) and any(
-                    isinstance(type_, type) and issubclass(type_, Text)
-                    for type_ in node.types
-                ):
-                    labels.append(name)
+                if not isinstance(node, ArtefactNode):
+                    continue
+                for type_ in node.types:
+                    if _tabular_type(type_):
+                        found[name] = type_
+                        break
         except Exception:
-            return []
+            return {}
         ranks = self._pipeline_label_ranks()
-        return sorted(labels, key=lambda label: ranks.get(label, len(ranks)))
+        return dict(sorted(found.items(), key=lambda kv: ranks.get(kv[0], len(ranks))))
 
-    def _page_text_nodes(self, graph) -> dict[str, list[str]]:
-        """The ids of a page's text artefacts, by DAG label."""
-        from collectra.types.texts import Text
+    def _page_tabular_nodes(self, graph) -> dict[str, list[tuple[str, type]]]:
+        """The ids and types of a page's artefacts that have columns in the
+        table, by DAG label."""
         from collectra.utils import load_class_from_string
 
-        nodes: dict[str, list[str]] = {}
+        nodes: dict[str, list[tuple[str, type]]] = {}
         for node_id in graph.nodes:
             node = graph.get_node(node_id)
             if node is None:
                 continue
             try:
-                if issubclass(load_class_from_string(node.type), Text):
-                    nodes.setdefault(node.label, []).append(node_id)
+                cls_ = load_class_from_string(node.type)
             except Exception:
-                continue  # an unknown type is not a text
+                continue
+            if _tabular_type(cls_):
+                nodes.setdefault(node.label, []).append((node_id, cls_))
         return nodes
 
-    def _page_text_cells(
-        self, graph, directory: Path, limit: int
-    ) -> tuple[dict[str, str], list[str], dict[str, dict]]:
-        """The text of each text artefact on a page, by DAG label, the
-        labels that can be edited from the table (those with exactly one
-        artefact, shown in full), and why each other label with text cannot:
-        ``{"kind": "several", "count": n}`` or ``{"kind": "cut"}``. A label
-        with several artefacts has them joined with " | "; each is cut at
-        ``limit``."""
+    @staticmethod
+    def _tabular_item(context, node_id: str, cls_: type):
+        """The artefact for a node, and what is wrong with each of its columns,
+        in plain words, when its saved values are not valid. It is then built
+        unchecked, so that it can still be shown and put right."""
+        from pydantic import ValidationError
+
+        try:
+            return context.artefact(node_id), {}
+        except ValidationError as error:
+            record = dict(context.records[node_id])
+            record["name"] = record.pop("label", record.get("name", ""))
+            item = cls_.model_construct(
+                **{k: v for k, v in record.items() if k in cls_.model_fields}
+            )
+            problems = {}
+            for column in cls_.tabular_columns:
+                try:
+                    item.from_tabular(column, str(record.get(column, "")))
+                except ValueError as reason:
+                    problems[column] = str(reason)
+            if not problems:  # wrong elsewhere: say so in every column
+                first = error.errors()[0]
+                where = ".".join(str(part) for part in first["loc"])
+                problems = {
+                    column: f"{where}: {first['msg']}"
+                    for column in cls_.tabular_columns
+                }
+            return item, problems
+
+    def _page_tabular_cells(self, graph, directory: Path, limit: int):
+        """The cells of a page's artefacts that have columns in the table: the
+        text of each cell by column key, the keys that can be edited, why the
+        others cannot (``{"kind": "several", "count": n}`` or
+        ``{"kind": "cut"}``), what is wrong with each invalid one, and the
+        label, column and whether it is a number of each named column. A
+        label with several artefacts has them joined with " | "; each value is
+        cut at ``limit``, and a cut cell cannot be edited, so that a paste
+        cannot replace text that was never shown. An artefact that cannot be
+        read, such as a text whose file is missing, is left out."""
+        context = self._page_context(graph, directory)
+        cells: dict[str, str] = {}
+        editable: list[str] = []
+        locked: dict[str, dict] = {}
+        problems: dict[str, str] = {}
+        parts: dict[str, dict] = {}
+        for label, entries in self._page_tabular_nodes(graph).items():
+            values: dict[str, list[str]] = {}
+            wrong: dict[str, str] = {}
+            whole = True
+            for node_id, cls_ in entries:
+                try:
+                    item, wrong = self._tabular_item(context, node_id, cls_)
+                    shown = (
+                        {
+                            column: str(context.records[node_id].get(column, ""))
+                            for column in cls_.tabular_columns
+                        }
+                        if wrong
+                        else item.tabular()
+                    )
+                except Exception:
+                    whole = False  # one unreadable artefact must not blank the table
+                    continue
+                for column in cls_.tabular_columns:
+                    text = str(shown.get(column, ""))
+                    if len(text) > limit:
+                        text = text[:limit] + "\u2026"
+                        whole = False
+                    values.setdefault(column, []).append(text)
+            cls_ = entries[0][1]
+            parts.update(_column_parts(label, cls_))
+            for column, texts in values.items():
+                key = _column_key(label, column)
+                cells[key] = " | ".join(texts)
+                if len(entries) > 1:
+                    locked[key] = {"kind": "several", "count": len(entries)}
+                elif not whole:
+                    locked[key] = {"kind": "cut"}
+                else:
+                    editable.append(key)
+                    if column in wrong:
+                        problems[key] = wrong[column]
+        return cells, editable, locked, problems, parts
+
+    def _page_context(self, graph, directory: Path):
+        """A display context for a page's graph, to build its artefacts."""
         from collectra.display import DisplayContext
 
         records = {
@@ -2357,55 +2469,87 @@ class GUIBackend(ChatAPI, GeolocationAPI):
             for node_id in graph.nodes
             if graph.get_node(node_id)
         }
-        context = DisplayContext(records, directory, max_pixels=self._max_pixels)
-        cells: dict[str, str] = {}
-        editable = []
-        locked: dict[str, dict] = {}
-        for label, node_ids in self._page_text_nodes(graph).items():
-            values, whole = [], True
-            for node_id in node_ids:
-                record = records[node_id]
+        return DisplayContext(records, directory, max_pixels=self._max_pixels)
+
+    def _page_files(self, target: Path):
+        """The graph and results file of a page: those of the open page when
+        it is that one, so that the window shows the change at once."""
+        if self._yaml_path and target == Path(self._yaml_path).resolve():
+            return self._graph, self._collectra_file
+        collectra_file = CollectraFile.from_data(target.parent)
+        return CollectraGraph.from_collectra_file(collectra_file), collectra_file
+
+    def _save_tabular(
+        self, folder: dict, node_id: str, cls_: type, column: str, text: str
+    ):
+        """Save a cell typed into the table, after the artefact's type has
+        checked it with ``from_tabular``. A text is then saved as the text
+        viewer saves it, to its own file when it has one; for any other type
+        only the fields that change are written."""
+        from collectra.types.texts import Text
+
+        try:
+            target = Path(folder["yaml_path"]).resolve()
+            if issubclass(cls_, Text):
+                graph, _ = self._page_files(target)
+                item, _ = self._tabular_item(
+                    self._page_context(graph, target.parent), node_id, cls_
+                )
+                return self.update_display_text(
+                    node_id, item.from_tabular(column, text)(), str(target)
+                )
+            with self._text_save_lock:
+                if guard := self._run_guard(target.parent):
+                    return guard
+                graph, collectra_file = self._page_files(target)
+                node = graph.get_node(node_id)
+                item, _ = self._tabular_item(
+                    self._page_context(graph, target.parent), node_id, cls_
+                )
+                before = item.model_dump()
+                after = item.from_tabular(column, text).model_dump()
+                changes = {k: v for k, v in after.items() if before.get(k) != v}
+                if not changes:
+                    return {"success": True, "changed": False}
+                previous = {k: getattr(node, k, None) for k in changes}
+                for key, value in changes.items():
+                    setattr(node, key, value)
                 try:
-                    path = context.text_path(node_id)
-                    if path:
-                        text = path.read_text(encoding="utf-8")
-                    elif record.get("path"):
-                        text = ""  # its file is missing: show nothing, not its path
-                    else:
-                        text = record.get("data") or ""
+                    collectra_file.data = graph.to_data()
+                    collectra_file.save()
                 except Exception:
-                    whole = False  # one unreadable artefact must not blank the table
-                    continue
-                text = str(text)
-                if len(text) > limit:
-                    text = text[:limit] + "\u2026"
-                    whole = False
-                values.append(text)
-            if not values:
-                continue
-            cells[label] = " | ".join(values)
-            if len(node_ids) > 1:
-                locked[label] = {"kind": "several", "count": len(node_ids)}
-            elif whole:
-                editable.append(label)
-            else:
-                locked[label] = {"kind": "cut"}
-        return cells, editable, locked
+                    for key, value in previous.items():
+                        setattr(node, key, value)
+                    collectra_file.data = graph.to_data()
+                    raise
+                return {"success": True, "changed": True}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
 
     def get_table_data(self, max_chars: int = 2000) -> dict:
         """
-        Return the text artefacts of every loaded page for the table view.
+        Return the artefacts of every loaded page that have columns in the
+        table (``Artefact.tabular``), such as texts and geolocations.
 
         Returns:
-            dict with 'columns' (the text artefact labels, in pipeline order)
+            dict with 'columns' (the column keys, in pipeline order: a label,
+            or ``label:column`` for a type with named columns), 'parts' (the
+            label, column and whether it holds numbers of each named column)
             and 'rows': one per loaded folder, in sidebar order, each with
-            'index', 'name', the text of each label that page has,
-            '__editable': the labels whose text set_table_cells can change, and
-            '__locked': why the other labels with text cannot be changed.
+            'index', 'name', the text of each column that page has,
+            '__editable': the columns set_table_cells can change,
+            '__locked': why the other columns with text cannot be changed, and
+            '__problems': what is wrong with each saved value that is not valid.
         """
         if not self._collectra_folders:
-            return {"success": True, "columns": [], "rows": []}
-        columns = self._text_artefact_labels()
+            return {"success": True, "columns": [], "parts": {}, "rows": []}
+        columns: list[str] = []
+        parts: dict[str, dict] = {}
+        for label, cls_ in self._tabular_artefact_labels().items():
+            parts.update(_column_parts(label, cls_))
+            columns.extend(
+                _column_key(label, column) for column in cls_.tabular_columns
+            )
         rows = []
         for index, folder in enumerate(self._collectra_folders):
             row = {"index": index, "name": folder["name"]}
@@ -2421,13 +2565,16 @@ class GUIBackend(ChatAPI, GeolocationAPI):
                     graph = CollectraGraph.from_collectra_file(
                         CollectraFile.from_data(Path(folder["path"]))
                     )
-                cells, editable, locked = self._page_text_cells(
+                cells, editable, locked, problems, found = self._page_tabular_cells(
                     graph, Path(folder["path"]), max_chars
                 )
+                for key, part in found.items():
+                    parts.setdefault(key, part)
             except Exception:
-                cells, editable, locked = (
+                cells, editable, locked, problems = (
                     {},
                     [],
+                    {},
                     {},
                 )  # a folder that cannot be loaded is still a row
             for label, text in cells.items():
@@ -2436,8 +2583,9 @@ class GUIBackend(ChatAPI, GeolocationAPI):
                 row[label] = text
             row["__editable"] = editable
             row["__locked"] = locked
+            row["__problems"] = problems
             rows.append(row)
-        return {"success": True, "columns": columns, "rows": rows}
+        return {"success": True, "columns": columns, "parts": parts, "rows": rows}
 
     def export_table_csv(self, headers: dict | None = None) -> dict:
         """
@@ -2488,10 +2636,12 @@ class GUIBackend(ChatAPI, GeolocationAPI):
 
         Args:
             edits: each {'index': the page's index in the sidebar, 'label': the
-                text artefact's DAG label, 'text': the new text}
+                column key (a DAG label, or ``label:column``), 'text': the new
+                text}
 
-        Only a label with exactly one text artefact on its page can be set;
-        the rest are skipped, not created. Every other edit is still saved
+        Only a label with exactly one artefact on its page can be set; the
+        rest are skipped, not created. Each value is checked by its type's
+        ``from_tabular`` before it is saved. Every other edit is still saved
         when one fails.
 
         Returns:
@@ -2528,18 +2678,31 @@ class GUIBackend(ChatAPI, GeolocationAPI):
                     graph = CollectraGraph.from_collectra_file(
                         CollectraFile.from_data(Path(folder["path"]))
                     )
-                nodes = self._page_text_nodes(graph)
+                tabular = {
+                    _column_key(label, column): (label, column, entries)
+                    for label, entries in self._page_tabular_nodes(graph).items()
+                    for column in entries[0][1].tabular_columns
+                }
+                for label, cls_ in self._tabular_artefact_labels().items():
+                    for column in cls_.tabular_columns:
+                        tabular.setdefault(
+                            _column_key(label, column), (label, column, [])
+                        )
             except Exception as e:
                 for edit in page_edits:
                     skip(edit, str(e))
                 continue
             for edit in page_edits:
-                node_ids = nodes.get(edit.get("label"), [])
-                if len(node_ids) != 1:
+                if edit.get("label") not in tabular:
                     skip(edit, "Needs exactly one text artefact on the page")
                     continue
-                result = self.update_display_text(
-                    node_ids[0], str(edit.get("text", "")), folder["yaml_path"]
+                label, column, entries = tabular[edit["label"]]
+                if len(entries) != 1:
+                    skip(edit, f"Needs exactly one {label} on the page")
+                    continue
+                node_id, cls_ = entries[0]
+                result = self._save_tabular(
+                    folder, node_id, cls_, column, str(edit.get("text", ""))
                 )
                 if result.get("success"):
                     saved.append({"index": index, "label": edit["label"]})

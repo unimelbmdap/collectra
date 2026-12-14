@@ -131,3 +131,18 @@ describe('the Map tab', () => {
         expect(html).toMatch(/\.map-tab-content \{/);
     });
 });
+
+describe('coordinate review', () => {
+    const {mapPoints} = require('../collectra/gui/displays/geolocation.js');
+    it('shows both alternatives as provisional and retains their provenance', () => {
+        const point = {page: 'sheet', coordinate_review_status: 'needs_review',
+            coordinate_review_reason: 'Ambiguous notation', coordinate_candidates: [
+                {latitude: 0.5, longitude: 11.1, interpretation: 'decimal degrees'},
+                {latitude: 50/60, longitude: 11+10/60, interpretation: 'degrees and minutes'}]};
+        const points = mapPoints([point]);
+        expect(points).toHaveLength(2);
+        expect(pointLabel(points[0])).toContain('not a confirmed position');
+        expect(pointLabel(points[1])).toContain('Ambiguous notation');
+        expect(pinStyle(false, '#fff', points[0]).dashArray).toBe('3 3');
+    });
+});

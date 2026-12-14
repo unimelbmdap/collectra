@@ -213,6 +213,9 @@ def test_it_is_shown_on_a_map_with_its_page_and_fields(tmp_path):
     item = point(id="geolocation_decimal", uncertainty_m=1850)
     shown = item.display(DisplayContext({}, tmp_path))
     assert shown == {
+        "coordinate_review_status": "converted_directly",
+        "coordinate_review_reason": "",
+        "coordinate_candidates": [],
         "kind": "geolocation",
         "label": "geolocation_decimal",
         "target_id": "geolocation_decimal",

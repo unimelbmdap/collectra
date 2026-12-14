@@ -18,10 +18,16 @@ import re
 import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
-from collectra.types.geolocation import EARTH_RADIUS_KM, Geolocation
+from collectra.types.geolocation import (
+    EARTH_RADIUS_KM,
+    Geolocation,
+    CoordinateReview,
+    CoordinateCandidate,
+)
 
 from .base import Resource
 
@@ -35,7 +41,7 @@ class ConversionRefused(ValueError):
     """The text cannot be converted with certainty; the message says why."""
 
 
-class Conversion(BaseModel):
+class Conversion(CoordinateReview):
     """A place converted from what a label says."""
 
     latitude: float
@@ -317,6 +323,11 @@ geo_converter:
         "label says comes first.",
     )
 
+    coordinate_format: Literal["auto", "decimal_degrees", "degrees_minutes"] = Field(
+        default="auto",
+        description="Convention for compact DD.MM hemisphere notation: auto retains both interpretations for review. Explicit degree/minute symbols always take precedence.",
+    )
+
     _conversions: dict[str, Conversion] = PrivateAttr(default_factory=dict)
     _counter: itertools.count = PrivateAttr(default_factory=lambda: itertools.count(1))
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
@@ -380,7 +391,76 @@ geo_converter:
                 longitude_hemisphere,
                 given_datum,
             )
-        return Conversion(**found, verbatim=text)
+        result = Conversion(**found, verbatim=text)
+        assumptions = [
+            note.strip()
+            for note in result.method.split(";")[1:]
+            if "not stated" in note or "hemisphere given" in note
+        ]
+        if datum and not any(_datum_name(system) for system in systems):
+            assumptions.append(f"source datum supplied from context: {datum}")
+        if assumptions:
+            result.coordinate_review_status = "converted_with_assumptions"
+            result.coordinate_review_reason = "; ".join(assumptions).replace(
+                "hemisphere given",
+                "hemisphere supplied from context or collection settings",
+            )
+        # Only compact, unsigned DD.MM with hemisphere suffixes: ordinary
+        # decimal coordinates and explicit unit symbols are not ambiguous here.
+        compact = (
+            re.fullmatch(
+                r"\s*(\d{1,3})\.(\d{2})([NS])\s*[-,; ]+\s*(\d{1,3})\.(\d{2})([EW])\s*",
+                plain,
+            )
+            if not is_grid
+            else None
+        )
+        if compact and all(int(compact[i]) < 60 for i in (2, 5)):
+            rewritten = (
+                f"{compact[1]}°{compact[2]}'{compact[3]} "
+                f"{compact[4]}°{compact[5]}'{compact[6]}"
+            )
+            alternative = self._degrees(
+                rewritten,
+                systems,
+                latitude_hemisphere,
+                longitude_hemisphere,
+                given_datum,
+            )
+            if self.coordinate_format == "degrees_minutes":
+                result = Conversion(
+                    **alternative,
+                    verbatim=text,
+                    coordinate_review_status="converted_with_assumptions",
+                    coordinate_review_reason="Compact degrees/minutes convention supplied by collection settings. "
+                    + result.coordinate_review_reason,
+                )
+            elif self.coordinate_format == "auto" and (
+                result.latitude != alternative["latitude"]
+                or result.longitude != alternative["longitude"]
+            ):
+                result.coordinate_review_status = "needs_review"
+                result.coordinate_review_reason = (
+                    "Compact notation could mean decimal degrees or degrees and minutes. "
+                    "Confirm the collection's coordinate convention. "
+                    + result.coordinate_review_reason
+                )
+                result.coordinate_candidates = [
+                    CoordinateCandidate(**item)
+                    for item in [
+                        {
+                            "latitude": result.latitude,
+                            "longitude": result.longitude,
+                            "interpretation": "decimal degrees",
+                        },
+                        {
+                            "latitude": alternative["latitude"],
+                            "longitude": alternative["longitude"],
+                            "interpretation": "degrees and minutes",
+                        },
+                    ]
+                ]
+        return result
 
     def _degrees(
         self, plain, systems, latitude_given, longitude_given, given_datum
