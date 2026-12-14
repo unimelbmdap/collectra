@@ -43,6 +43,7 @@ import yaml
 from cappa import Arg
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from rich.markup import escape
+from rich.table import Column
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -129,23 +130,35 @@ class RunProgress:
         *,
         task_index=None,
         task_total=None,
+        label_width: int = 0,
     ):
         self.progress = progress
         self.label = label
         self.names = set(names)  # the tasks the label names
+        # The task number is right-aligned and the label padded to
+        # ``label_width``, so that each task's bar lines up with the others.
         self.prefix = (
-            f"[dim]Task {task_index} of {task_total}[/dim] · "
+            f"[dim]Task {task_index:>{len(str(task_total))}} of {task_total}[/dim] · "
             if task_index is not None and task_total is not None
             else ""
         )
+        self.padding = " " * max(0, label_width - len(label))
         self.task = progress.add_task(
             f"{self.prefix}[bold]{escape(label)}[/bold]", total=total
         )
 
+    @staticmethod
+    def width(task_total: int, label_width: int, status_width: int) -> int:
+        """How wide a task's description is with the longest label and status,
+        so that every task's bar can start in the same column."""
+        prefix = len(f"Task {task_total} of {task_total} · ")
+        return prefix + label_width + len(" · ") + status_width
+
     def status(self, text: str) -> None:
         self.progress.update(
             self.task,
-            description=f"{self.prefix}[bold]{escape(self.label)}[/bold] [dim]·[/dim] {escape(text)}",
+            description=f"{self.prefix}[bold]{escape(self.label)}[/bold]"
+            f"{self.padding} [dim]·[/dim] {escape(text)}",
         )
 
     def file_done(self) -> None:
@@ -430,12 +443,33 @@ class Pipeline(LenientAttributes, BaseModel):
         return self.env
 
     @command(name="readme")
-    def cli_readme(self, destination: Path) -> None:
-        """Generate an RST README and DAG, preserving manually tagged sections."""
+    def cli_readme(self, destination: Path, html: bool = False) -> None:
+        """Generate a user README, preserving manually tagged sections."""
         from collectra.pipelines.readme import write_readme
 
-        write_readme(self, destination)
+        write_readme(self, destination, html=html)
         print(f"README written to {destination}")
+
+    @command(name="docs")
+    def cli_docs(
+        self,
+        output_sphinx: Path | None = None,
+        serve: bool = True,
+        port: int = 0,
+        open_browser: bool = True,
+        theme: str = "readthedocs",
+    ) -> None:
+        """Build and serve Sphinx docs; optionally save their sources."""
+        from collectra.pipelines.documentation import pipeline_docs
+
+        pipeline_docs(
+            self,
+            output_sphinx=output_sphinx,
+            serve=serve,
+            port=port,
+            open_browser=open_browser,
+            theme=theme,
+        )
 
     @command(name="path")
     def cli_path(self) -> None:
@@ -907,10 +941,19 @@ class Pipeline(LenientAttributes, BaseModel):
                 task = node.get_task()
                 self._apply_task_run_overrides(task, options["task_overrides"])
                 size = self._files_per_batch(task)
+                label_width = max(len(each.name) for each in tasks)
+                text_width = RunProgress.width(
+                    len(tasks),
+                    label_width,
+                    max((len(Path(page).name) for page in pages), default=0),
+                )
                 progress = (
                     Progress(
                         SpinnerColumn(),
-                        TextColumn("{task.description}"),
+                        TextColumn(
+                            "{task.description}",
+                            table_column=Column(min_width=text_width, no_wrap=True),
+                        ),
                         BarColumn(),
                         MofNCompleteColumn(),
                         TimeElapsedColumn(),
@@ -928,6 +971,7 @@ class Pipeline(LenientAttributes, BaseModel):
                             [node.name],
                             task_index=index + 1,
                             task_total=len(tasks),
+                            label_width=label_width,
                         )
                         if progress is not None
                         else None

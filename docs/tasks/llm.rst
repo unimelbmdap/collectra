@@ -240,4 +240,5 @@ there.
 
 The input ``transcription`` must already exist. To generate it and the summary
 in one pass, run the full pipeline. See :doc:`canonicalisation` for tasks that
-combine retrieval with an LLM.
+combine retrieval with an LLM, and :doc:`llm_classifier` for a task that asks
+the model to choose a class rather than write text.

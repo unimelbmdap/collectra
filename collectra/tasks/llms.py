@@ -13,10 +13,12 @@ With ``batch`` (or a run's ``--batch``), the prompts go through the provider's
 batch API (Anthropic, OpenAI, Gemini), at about half the price.
 
 Classes:
+    LLMTask: What every task that asks a language model shares
     LLM: Ask a language model to read images or texts and give one or more fields
+    LLMClassifier: Ask a language model which class an image or text belongs to
 """
 
-__all__ = ["LLM", "model_id"]
+__all__ = ["LLMTask", "LLM", "LLMClassifier", "model_id"]
 
 import asyncio
 import hashlib
@@ -28,7 +30,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 import yaml
 from cappa import Arg
@@ -36,10 +38,12 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field, create_model, field_validator, model_validator
 
 from collectra.cli import command
-from collectra.tasks.base import Many
+from collectra.tasks.base import Many, Task
 from collectra.tasks.metadata import Requirement, TaskCategory
 from collectra.tasks.text_output import TextOutputTask
+from collectra.types.base import Artefact
 from collectra.types.images import Image
+from collectra.types.links import Link
 from collectra.types.texts import Text
 
 from ..logger import get_logger
@@ -158,7 +162,7 @@ class _Lookups:
     made: int = 0
 
 
-def _limited_lookups(task: "LLM", tools: list):
+def _limited_lookups(task: "LLMTask", tools: list):
     """The task's lookups as tools, refused past the limit and never raising."""
     from pydantic_ai import ModelRetry
     from pydantic_ai.toolsets import FunctionToolset, WrapperToolset
@@ -183,29 +187,19 @@ def _limited_lookups(task: "LLM", tools: list):
     return LimitedLookups(FunctionToolset(tools))
 
 
-class LLM(TextOutputTask):
-    """Ask a language model to read images or texts and give one or more fields.
+class LLMTask(Task):
+    """What every task that asks a language model shares.
 
-    The prompt (``template``, with ``preamble`` and ``system``) says what to
-    read and how to write each field; ``{input}`` placeholders in it are filled
-    with the task's inputs, images included. With one output the answer is that
-    output's text; with several, the model gives one field per output, named
-    after it. A language model can also tidy or match values, given lookups
-    as ``tools``, and pick a catalogue record with ``answer_from``.
-
-    With several outputs the model answers in structured form, one string
-    field per output, and every output gets a Text (empty when the model found
-    nothing); the template is where each field is described. With ``tools``
-    and several outputs, the answer is given by calling one more tool, whose
-    fields are the outputs. With ``answer_from``, an answer that is not one of
-    the lookup's ids (such as ``none`` or a name) is saved as an empty text,
-    and the preamble gets a line asking for only the id.
+    The model, the prompt (``template``, with ``preamble`` and ``system``)
+    filled with the task's inputs, lookups as ``tools``, prompt caching, the
+    provider's batch API, asking many prompts at once, and recording what each
+    page cost. A subclass says what form the answer takes (``_output_type``)
+    and what the answer makes (``run``).
     """
 
     accepts_many = True
     # Other names a pipeline file may give a setting.
     SETTING_ALIASES: ClassVar[dict[str, str]] = {"prompt": "template"}
-    category = TaskCategory.EXTRACT_FIELDS
     requires = (
         Requirement.install("collectra[ml]"),
         Requirement.api_key(
@@ -216,20 +210,6 @@ class LLM(TextOutputTask):
             "the provider charges for each page; a local model is free"
         ),
     )
-    example = """\
-label_reader:
-  type: collectra.LLM
-  model: claude-sonnet-5-5
-  input: label
-  output:
-  - collector
-  - date
-  template: |
-    Read this specimen label. Give the collector's name and the date of
-    collection exactly as written, or leave a field empty if it is not there.
-
-    {label}
-"""
 
     model: str = Field(
         description="The language model, as provider:model (such as "
@@ -284,13 +264,6 @@ label_reader:
         default=5,
         description="The most lookups the model may make for one prompt.",
     )
-    answer_from: str | None = Field(
-        default=None,
-        description="The name of a lookup with an id_column. The answer is then "
-        'one of its ids (such as a catalogue IRN; "IRN 18903" is read as '
-        "18903), or empty when nothing clearly matches. The lookup is added to "
-        "tools. Only for a task with one output.",
-    )
     delimiter: str = Field(
         default=DEFAULT_DELIMITER,
         description="What goes between the artefacts of an input written "
@@ -301,11 +274,6 @@ label_reader:
     def __init__(self, name: str, model: str, **kwargs):
         super().__init__(name, model=model, **kwargs)
         self._prefetched: dict[str, list] = {}
-        if self.answer_from is not None:
-            if self.answer_from not in self.tools:
-                self.tools.append(self.answer_from)
-            rule = ANSWER_FROM_INSTRUCTION.format(lookup=self.answer_from)
-            self.preamble = f"{self.preamble}\n\n{rule}" if self.preamble else rule
         # The system prompt, then (once a prompt is built) the user's content.
         self.messages: list = [self.system]
 
@@ -337,17 +305,13 @@ label_reader:
         return [value] if isinstance(value, str) else [str(tool) for tool in value]
 
     @model_validator(mode="after")
-    def _settings_fit_together(self) -> "LLM":
+    def _settings_fit_together(self) -> "LLMTask":
         if len(self.output_names) != len(set(self.output_names)):
             raise ValueError(
                 f"LLM task {self.name!r} lists the same output more than once"
             )
         if self.max_tool_calls < 1:
             raise ValueError(f"LLM task {self.name!r} needs max_tool_calls >= 1")
-        if self.answer_from is not None and self.is_structured:
-            raise ValueError(
-                f"LLM task {self.name!r}: answer_from is for a task with one output"
-            )
         return self
 
     @cached_property
@@ -371,32 +335,6 @@ label_reader:
             return []
         return [output] if isinstance(output, str) else list(output)
 
-    @property
-    def is_structured(self) -> bool:
-        """Several output nodes mean the model must answer field by field."""
-        return len(self.output_names) > 1
-
-    @cached_property
-    def output_model(self) -> type[BaseModel]:
-        """One optional string field per output node, named after the node.
-
-        Fields are positional (``field_0``...) with the node name as alias, so
-        any node name works, even ones pydantic would reject as an attribute.
-        """
-        fields = {
-            f"field_{index}": (str, Field(default="", alias=name))
-            for index, name in enumerate(self.output_names)
-        }
-        return create_model(
-            "LLMOutputs",
-            __doc__=(
-                "Fill in every field from the input. Leave a field as an empty "
-                "string when the input does not contain it."
-            ),
-            __validators__={"as_text": field_validator("*", mode="before")(_as_text)},
-            **fields,
-        )
-
     def model_settings(self) -> dict[str, Any]:
         """The settings sent with every request: only those that were set."""
         settings: dict[str, Any] = {}
@@ -410,7 +348,7 @@ label_reader:
     @cached_property
     def agent(self):
         """The pydantic-ai agent that asks the model, with the task's tools."""
-        from pydantic_ai import Agent, ToolOutput
+        from pydantic_ai import Agent
 
         model = self.llm
         supports_tools = model.profile.get("supports_tools", True)
@@ -420,28 +358,13 @@ label_reader:
                 "does not support tool calling. Use a model that does, or remove "
                 "the tools."
             )
-        if self.is_structured and not supports_tools:
-            raise StructuredOutputUnsupported(
-                f"LLM task {self.name!r} has {len(self.output_names)} outputs, which "
-                f"needs structured output, but model {self.model!r} does not support "
-                "tool calling. Use a model that does, or give the task one output."
-            )
         toolsets = []
         if self.tools:
             toolsets.append(_limited_lookups(self, list(self._tool_objects().values())))
-        # With several outputs the answer itself is a tool call: the model is
-        # free to look things up first and submits when it is done. With one,
-        # the answer is the reply's text, and an empty reply (allowed by None)
-        # means "nothing here" rather than a reply to ask for again.
-        output_type = (
-            ToolOutput(self.output_model, name=self.output_model.__name__)
-            if self.is_structured
-            else str | None
-        )
         return Agent(
             model,
-            output_type=output_type,
-            instructions=self.system,
+            output_type=self._output_type(supports_tools),
+            instructions=self.instructions(),
             toolsets=toolsets,
             deps_type=_Lookups,
             model_settings=self.model_settings(),
@@ -528,33 +451,6 @@ label_reader:
                     f"Task {self.name!r} uses unknown tool {tool!r}. "
                     f"Available tools: {', '.join(sorted(resources)) or 'none'}"
                 )
-        if self.answer_from is not None and not getattr(
-            resources[self.answer_from], "ids", None
-        ):
-            raise ValueError(
-                f"Task {self.name!r} takes its answer_from {self.answer_from!r}, "
-                "which has no ids: give that lookup a table and its id_column"
-            )
-
-    def _answer_id(self, answer: str) -> str:
-        """The answer as one of the ``answer_from`` lookup's ids, or ""."""
-        lookup = self.pipeline.resource(self.answer_from)
-        value = answer.strip().strip("\"'").strip().rstrip(".").strip()
-        if lookup.id_column:
-            prefix = re.match(
-                rf"{re.escape(lookup.id_column)}\s*[:#]?\s*", value, re.IGNORECASE
-            )
-            value = value[prefix.end() :] if prefix else value
-        if value in set(lookup.ids):
-            return value
-        if value.lower() not in NO_ANSWER:
-            logger.warning(
-                "Task '%s' answered %r, which is not an id in '%s': saved as empty",
-                self.name,
-                answer,
-                self.answer_from,
-            )
-        return ""
 
     def _tool_objects(self) -> dict[str, Any]:
         """The task's tools by name, taken from the pipeline's resources."""
@@ -796,14 +692,6 @@ label_reader:
     def clear_prefetch(self) -> None:
         self._prefetched = {}
 
-    def _fields(self, parsed: BaseModel) -> dict[str, str]:
-        """The structured answer as ``{node name: text}``, in output order."""
-        values = {}
-        for index, name in enumerate(self.output_names):
-            value = getattr(parsed, f"field_{index}")
-            values[name] = "" if value in ('""', "''") else value.strip()
-        return values
-
     def _record_usage(self, usage) -> None:
         """Add one conversation's usage to the run's ledger and the usage file.
 
@@ -843,11 +731,18 @@ label_reader:
         with open(usage_file, "w") as f:
             yaml.dump(data, f)
 
-    def invoke(self, response=None) -> str | dict[str, str]:
-        """Ask the model (unless ``response`` is already in hand) and read the reply.
+    def instructions(self) -> str:
+        """What the model is told before every prompt: the system prompt."""
+        return self.system
 
-        Returns text for a single output, or ``{node name: text}`` for several.
-        """
+    def _output_type(self, supports_tools: bool):
+        """The form of the answer the agent asks for, given whether the model
+        can call tools (and so fill a form)."""
+        raise NotImplementedError
+
+    def _answer(self, response=None):
+        """The model's run result for the prompt in ``self.messages``, asked for
+        now unless ``response`` is already in hand; its usage is recorded."""
         if response is None:
             self.agent  # a setup problem is raised here, in the caller's thread
             if self.use_batch_api:
@@ -855,6 +750,162 @@ label_reader:
                 self._check_batch_api()
             response = _run(self._ask(self.messages[1]))
         self._record_usage(response.usage)
+        return response
+
+    def _reply(self, args: tuple):
+        """Fill the template with ``args``; the model's run result for it, the
+        prefetched one when there is one."""
+        content = self._build_messages(args)
+        cached = self._prefetched.get(self._cache_key(content))
+        return self._answer(cached.pop(0) if cached else None)
+
+
+class LLM(LLMTask, TextOutputTask):
+    """Ask a language model to read images or texts and give one or more fields.
+
+    The prompt (``template``, with ``preamble`` and ``system``) says what to
+    read and how to write each field; ``{input}`` placeholders in it are filled
+    with the task's inputs, images included. With one output the answer is that
+    output's text; with several, the model gives one field per output, named
+    after it. A language model can also tidy or match values, given lookups
+    as ``tools``, and pick a catalogue record with ``answer_from``.
+
+    With several outputs the model answers in structured form, one string
+    field per output, and every output gets a Text (empty when the model found
+    nothing); the template is where each field is described. With ``tools``
+    and several outputs, the answer is given by calling one more tool, whose
+    fields are the outputs. With ``answer_from``, an answer that is not one of
+    the lookup's ids (such as ``none`` or a name) is saved as an empty text,
+    and the preamble gets a line asking for only the id.
+    """
+
+    category = TaskCategory.EXTRACT_FIELDS
+    example = """\
+label_reader:
+  type: collectra.LLM
+  model: claude-sonnet-5-5
+  input: label
+  output:
+  - collector
+  - date
+  template: |
+    Read this specimen label. Give the collector's name and the date of
+    collection exactly as written, or leave a field empty if it is not there.
+
+    {label}
+"""
+
+    answer_from: str | None = Field(
+        default=None,
+        description="The name of a lookup with an id_column. The answer is then "
+        'one of its ids (such as a catalogue IRN; "IRN 18903" is read as '
+        "18903), or empty when nothing clearly matches. The lookup is added to "
+        "tools. Only for a task with one output.",
+    )
+
+    def __init__(self, name: str, model: str, **kwargs):
+        super().__init__(name, model, **kwargs)
+        if self.answer_from is not None:
+            if self.answer_from not in self.tools:
+                self.tools.append(self.answer_from)
+            rule = ANSWER_FROM_INSTRUCTION.format(lookup=self.answer_from)
+            self.preamble = f"{self.preamble}\n\n{rule}" if self.preamble else rule
+
+    @model_validator(mode="after")
+    def _answer_from_needs_one_output(self) -> "LLM":
+        if self.answer_from is not None and self.is_structured:
+            raise ValueError(
+                f"LLM task {self.name!r}: answer_from is for a task with one output"
+            )
+        return self
+
+    @property
+    def is_structured(self) -> bool:
+        """Several output nodes mean the model must answer field by field."""
+        return len(self.output_names) > 1
+
+    @cached_property
+    def output_model(self) -> type[BaseModel]:
+        """One optional string field per output node, named after the node.
+
+        Fields are positional (``field_0``...) with the node name as alias, so
+        any node name works, even ones pydantic would reject as an attribute.
+        """
+        fields = {
+            f"field_{index}": (str, Field(default="", alias=name))
+            for index, name in enumerate(self.output_names)
+        }
+        return create_model(
+            "LLMOutputs",
+            __doc__=(
+                "Fill in every field from the input. Leave a field as an empty "
+                "string when the input does not contain it."
+            ),
+            __validators__={"as_text": field_validator("*", mode="before")(_as_text)},
+            **fields,
+        )
+
+    def _output_type(self, supports_tools: bool):
+        # With several outputs the answer itself is a tool call: the model is
+        # free to look things up first and submits when it is done. With one,
+        # the answer is the reply's text, and an empty reply (allowed by None)
+        # means "nothing here" rather than a reply to ask for again.
+        from pydantic_ai import ToolOutput
+
+        if not self.is_structured:
+            return str | None
+        if not supports_tools:
+            raise StructuredOutputUnsupported(
+                f"LLM task {self.name!r} has {len(self.output_names)} outputs, which "
+                f"needs structured output, but model {self.model!r} does not support "
+                "tool calling. Use a model that does, or give the task one output."
+            )
+        return ToolOutput(self.output_model, name=self.output_model.__name__)
+
+    def validate_resources(self, resources: dict[str, Any]) -> None:
+        super().validate_resources(resources)
+        if self.answer_from is not None and not getattr(
+            resources[self.answer_from], "ids", None
+        ):
+            raise ValueError(
+                f"Task {self.name!r} takes its answer_from {self.answer_from!r}, "
+                "which has no ids: give that lookup a table and its id_column"
+            )
+
+    def _answer_id(self, answer: str) -> str:
+        """The answer as one of the ``answer_from`` lookup's ids, or ""."""
+        lookup = self.pipeline.resource(self.answer_from)
+        value = answer.strip().strip("\"'").strip().rstrip(".").strip()
+        if lookup.id_column:
+            prefix = re.match(
+                rf"{re.escape(lookup.id_column)}\s*[:#]?\s*", value, re.IGNORECASE
+            )
+            value = value[prefix.end() :] if prefix else value
+        if value in set(lookup.ids):
+            return value
+        if value.lower() not in NO_ANSWER:
+            logger.warning(
+                "Task '%s' answered %r, which is not an id in '%s': saved as empty",
+                self.name,
+                answer,
+                self.answer_from,
+            )
+        return ""
+
+    def _fields(self, parsed: BaseModel) -> dict[str, str]:
+        """The structured answer as ``{node name: text}``, in output order."""
+        values = {}
+        for index, name in enumerate(self.output_names):
+            value = getattr(parsed, f"field_{index}")
+            values[name] = "" if value in ('""', "''") else value.strip()
+        return values
+
+    def invoke(self, response=None) -> str | dict[str, str]:
+        """Ask the model (unless ``response`` is already in hand) and read the reply.
+
+        Returns text for a single output, or ``{node name: text}`` for several.
+        """
+        response = self._answer(response)
         if self.is_structured:
             return self._fields(response.output)
         output = response.output or ""
@@ -878,3 +929,145 @@ label_reader:
                 self.text_output(value, name=node) for node, value in response.items()
             ]
         return self.text_output(response)
+
+
+class LLMClassifier(LLMTask):
+    """Ask a language model which class an image or text belongs to.
+
+    Like an image classifier, each output is a class, and the task links the
+    class it picks to its input; but no model is trained: a language model
+    looks at the input and picks a class, told what each class is in
+    ``classes``. It answers through a form whose only choices are the classes,
+    so it cannot give anything else, with a short reason that is kept with
+    the link (unless ``reason`` is off).
+
+    The first input given on its own (not as ``name+``) is what the class is
+    linked to, usually an image or crop; any others are context, such as the
+    title of the artwork. Without a ``template``, the prompt shows the inputs
+    in order and asks for the class.
+    """
+
+    category = TaskCategory.CLASSIFY
+    example = """\
+hourglass_checker:
+  type: collectra.LLMClassifier
+  model: claude-sonnet-5-5
+  input: hourglass
+  output:
+  - hourglass_confirmed
+  - hourglass_false_positive
+  classes:
+    hourglass_confirmed: A sandglass or hourglass, of any style.
+    hourglass_false_positive: Anything else, such as a clock, vase or lamp.
+"""
+
+    classes: dict[str, str] = Field(
+        default_factory=dict,
+        description="What each class (output) is, as output: description. The "
+        "model is told these to choose between them; a class left out is "
+        "described by its name alone.",
+    )
+    reason: bool = Field(
+        default=True,
+        description="Ask the model for a short reason for its choice, kept "
+        "with the link as reason.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_prompt_from_the_inputs(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("template") or data.get("prompt"):
+            return data
+        names = data.get("input") or []
+        names = [names] if isinstance(names, str) else list(names)
+        names = [re.sub(r"\+$", "", str(name)) for name in names]
+        if not names:
+            return data
+        parts = [f"Classify this {names[0].replace('_', ' ')}.\n\n{{{names[0]}}}"]
+        for name in names[1:]:
+            parts.append(f"Its {name.replace('_', ' ')}, for context:\n{{{name}}}")
+        return {**data, "template": "\n\n".join(parts)}
+
+    @model_validator(mode="after")
+    def _classes_fit_the_outputs(self) -> "LLMClassifier":
+        if len(self.output_names) < 2:
+            raise ValueError(
+                f"LLM classifier {self.name!r} needs at least two outputs, one "
+                "for each class"
+            )
+        for name in self.classes:
+            if name not in self.output_names:
+                raise ValueError(
+                    f"LLM classifier {self.name!r} describes class {name!r}, but "
+                    f"{name!r} is not one of its outputs: "
+                    f"{', '.join(self.output_names)}"
+                )
+        return self
+
+    @cached_property
+    def output_model(self) -> type[BaseModel]:
+        """The answer form: one of the classes, and a reason if asked for."""
+        fields: dict[str, Any] = {
+            "choice": (
+                Literal[tuple(self.output_names)],
+                Field(description="The class the input belongs to."),
+            )
+        }
+        if self.reason:
+            fields["reason"] = (
+                str,
+                Field(
+                    default="",
+                    description="One short sentence: what in the input decided "
+                    "the class.",
+                ),
+            )
+        return create_model(
+            "Classification",
+            __doc__="Give the one class the input belongs to.",
+            **fields,
+        )
+
+    def instructions(self) -> str:
+        """The system prompt, then the classes to choose between."""
+        lines = [
+            f"- {name}: {self.classes[name]}" if self.classes.get(name) else f"- {name}"
+            for name in self.output_names
+        ]
+        return (
+            f"{self.system.rstrip()}\n\nAnswer with exactly one of these classes:\n"
+            + "\n".join(lines)
+        )
+
+    def _output_type(self, supports_tools: bool):
+        from pydantic_ai import ToolOutput
+
+        if not supports_tools:
+            raise StructuredOutputUnsupported(
+                f"LLM classifier {self.name!r} answers by filling a form, but "
+                f"model {self.model!r} does not support tool calling. Use a model "
+                "that does."
+            )
+        return ToolOutput(self.output_model, name=self.output_model.__name__)
+
+    def _link_target(self, args: tuple) -> Artefact:
+        """The first input given on its own: what the class is linked to."""
+        for arg in args:
+            if isinstance(arg, Artefact) and not isinstance(arg, Many):
+                return arg
+        raise ValueError(
+            f"LLM classifier {self.name!r} needs an input to link its class to: "
+            "give it one on its own, not as name+"
+        )
+
+    def run(self, *args: Image | Text) -> Link:
+        """Ask the model which class the inputs belong to; link it to the first.
+
+        A failed call raises, so nothing is saved and the next run tries again.
+        """
+        target = self._link_target(args)
+        answer = self._reply(args).output
+        extra = (
+            {"reason": answer.reason.strip()} if getattr(answer, "reason", "") else {}
+        )
+        return Link(name=answer.choice, target=target, **extra)

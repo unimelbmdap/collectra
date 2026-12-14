@@ -832,6 +832,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cappa" },
+    { name = "docutils" },
     { name = "editdistance" },
     { name = "graphviz" },
     { name = "iterative-stratification" },
@@ -868,6 +869,11 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+docs = [
+    { name = "sphinx", version = "9.0.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "sphinx", version = "9.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "sphinx-rtd-theme" },
+]
 ml = [
     { name = "ensemble-boxes" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "mistral", "openai"] },
@@ -910,6 +916,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cappa", specifier = ">=0.32.2" },
+    { name = "docutils", specifier = ">=0.21,<0.23" },
     { name = "drawyolo", marker = "extra == 'yolo'", specifier = ">=0.1.3" },
     { name = "editdistance", specifier = ">=0.6.0" },
     { name = "einops", marker = "sys_platform == 'linux' and extra == 'sam3'" },
@@ -942,6 +949,8 @@ requires-dist = [
     { name = "ruamel-yaml", specifier = ">=0.18" },
     { name = "sam3", marker = "sys_platform == 'linux' and extra == 'sam3'", git = "https://github.com/facebookresearch/sam3.git" },
     { name = "setuptools", marker = "sys_platform == 'linux' and extra == 'sam3'", specifier = "<81" },
+    { name = "sphinx", marker = "extra == 'docs'", specifier = ">=8,<10" },
+    { name = "sphinx-rtd-theme", marker = "extra == 'docs'", specifier = ">=3,<4" },
     { name = "supervision", specifier = ">=0.18.0" },
     { name = "tifffile", specifier = ">=2024.8.30" },
     { name = "timm", marker = "extra == 'ml'", specifier = ">=1.0.9" },
@@ -954,7 +963,7 @@ requires-dist = [
     { name = "wandb", specifier = ">=0.21.1" },
     { name = "zxing-cpp", specifier = ">=2.3.0" },
 ]
-provides-extras = ["ml", "yolo", "sam3"]
+provides-extras = ["docs", "ml", "yolo", "sam3"]
 
 [package.metadata.requires-dev]
 dev = [

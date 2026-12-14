@@ -23,19 +23,22 @@ reader:
     return Pipeline.from_file(tmp_path)
 
 
-def test_readme_command_generates_rst_and_dag(pipeline, tmp_path):
-    if not shutil.which("dot"):
-        pytest.skip("Graphviz needed")
-    dest = tmp_path / "docs" / "README.rst"
+def test_readme_command_writes_only_the_readme(pipeline, tmp_path, monkeypatch):
+    import graphviz
+
+    monkeypatch.setattr(
+        graphviz.Source,
+        "pipe",
+        lambda *a, **kw: pytest.fail("README must not render a DAG"),
+    )
+    dest = tmp_path / "guide" / "README.rst"
     invoke(pipeline, ["readme", str(dest)], name="demo")
     text = dest.read_text()
     assert "Read specimen labels." in text
-    assert "Combine the label text." in text
-    assert "demo run" in text
-    assert "transcription" in text
-    assert ".. image:: README-dag.png" in text
-    assert dest.with_name("README-dag.png").read_bytes().startswith(b"\x89PNG")
-    assert '"label" -> "reader"' in dest.with_name("README-dag.dot").read_text()
+    assert "demo run" in text and "transcription" in text
+    assert "technical task reference" not in text
+    assert "Pipeline stages" not in text
+    assert list(dest.parent.iterdir()) == [dest]
 
 
 def test_regeneration_preserves_manual_sections_and_surrounding_text(
@@ -83,16 +86,104 @@ def test_invalid_tags_are_refused(text):
         merge_sections(text, {"overview": "New"})
 
 
-def test_failed_render_preserves_existing_readme(pipeline, tmp_path, monkeypatch):
-    from collectra.pipelines.definition import PipelineDefinition
-
-    def fail(self):
-        raise RuntimeError("dot missing")
-
-    monkeypatch.setattr(PipelineDefinition, "draw", fail)
+def test_regeneration_removes_old_generated_workflow_but_preserves_manual_text(
+    pipeline, tmp_path
+):
     dest = tmp_path / "README.rst"
-    dest.write_text("My existing README.\n")
-    with pytest.raises(RuntimeError, match="Graphviz"):
-        pipeline.cli_readme(dest)
-    assert dest.read_text() == "My existing README.\n"
-    assert not dest.with_name("README-dag.png").exists()
+    dest.write_text(""".. collectra:generated-begin workflow
+
+.. image:: dag.png
+
+.. collectra:generated-end workflow
+
+.. collectra:generated-begin tasks
+
+Old technical listing.
+
+.. collectra:generated-end tasks
+
+.. collectra:manual-begin notes
+
+My notes.
+
+.. collectra:manual-end notes
+""")
+    pipeline.cli_readme(dest)
+    text = dest.read_text()
+    assert "dag.png" not in text and "Old technical listing" not in text
+    assert "My notes." in text
+
+
+def test_documented_outputs_include_consumed_fields_and_policies(pipeline, tmp_path):
+    source = tmp_path / "pipeline.yaml"
+    source.write_text(
+        source.read_text().replace(
+            "  description: Read specimen labels.",
+            """  description: Read specimen labels.
+  readme:
+    capabilities: [Read labels accurately.]
+    output_groups:
+      Specimen record:
+        transcription: The verbatim label text.
+    policies: [Keep uncertain readings verbatim.]
+    example:
+      transcription: Example label""",
+        )
+    )
+    pipeline = Pipeline.from_file(tmp_path)
+    dest = tmp_path / "README.rst"
+    pipeline.cli_readme(dest)
+    text = dest.read_text()
+    assert "The verbatim label text." in text
+    assert "Keep uncertain readings verbatim." in text
+    assert "Illustrative" in text
+    assert "Read labels accurately." in text
+
+
+def test_html_has_no_diagram_or_technical_reference(pipeline, tmp_path):
+    dest = tmp_path / "README.rst"
+    invoke(pipeline, ["readme", str(dest), "--html"], name="demo")
+    html = dest.with_suffix(".html").read_text()
+    assert "<svg" not in html and "Inputs:" not in html
+    assert "Read specimen labels." in html
+
+
+def test_generic_outputs_include_intermediate_fields_and_class_description(
+    pipeline, tmp_path
+):
+    source = tmp_path / "pipeline.yaml"
+    source.write_text(source.read_text() + """tidy:
+  type: collectra.ConcatenateText
+  input: transcription
+  output: final_text
+""")
+    pipeline = Pipeline.from_file(tmp_path)
+    dest = tmp_path / "README.rst"
+    pipeline.cli_readme(dest)
+    text = dest.read_text()
+    outputs = text.split(".. collectra:generated-begin outputs")[1].split(
+        ".. collectra:generated-end outputs"
+    )[0]
+    assert "``transcription``" in outputs and "``final_text``" in outputs
+    assert "Inputs:" not in text
+    assert "collectra.ConcatenateText" not in text
+
+
+def test_html_contains_embedded_logo(pipeline, tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "pipeline.yaml"
+    source.write_text(
+        source.read_text().replace(
+            "  version: '1.2'", "  version: '1.2'\n  logo: logo.png"
+        )
+    )
+    Image.new("RGB", (10, 10), "white").save(tmp_path / "logo.png")
+    pipeline = Pipeline.from_file(tmp_path)
+    dest = tmp_path / "README.rst"
+    pipeline.cli_readme(dest, html=True)
+    html = dest.with_suffix(".html").read_text()
+    assert "data:image/png;base64," in html
+    assert "Inputs:" not in html
+    assert "README-reference.rst" not in html
+    assert "<?xml" not in html

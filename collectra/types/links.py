@@ -84,7 +84,8 @@ class Link(Artefact):
         return attributes
 
     def serialize(self) -> dict:
-        """Serialize only the soft-link identity and parent reference."""
+        """Serialize the soft-link identity and parent reference, and any extra
+        fields given to the link (such as a classifier's reason)."""
         serialized = {
             "type": self.get_class_path(),
             "id": self.id,
@@ -95,6 +96,7 @@ class Link(Artefact):
                 if isinstance(self.parents, str)
                 else self.parents[0] if len(self.parents) == 1 else self.parents
             )
+        serialized.update(self.__pydantic_extra__ or {})
         return serialized
 
     def extract(self, path: Path | str) -> None:

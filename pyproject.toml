@@ -19,6 +19,7 @@ classifiers = [
 
 requires-python = ">=3.11,!=3.14.1,<3.16"
 dependencies = [
+    "docutils>=0.21,<0.23",
     "zxing-cpp (>=2.3.0)",
     "platformdirs (>=4.0.0)",
     "libsass (>=0.23.0)",
@@ -53,6 +54,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+docs = ["sphinx>=8,<10", "sphinx-rtd-theme>=3,<4"]
 ml = [
     "ensemble-boxes (>=1.0.9)",
     "torch (>=2.9.1)",
@@ -147,6 +149,7 @@ utils = "utils.main:app"
 "collectra.ImageSegmenterSam3" = "collectra.tasks.image_segmentation.sam3:ImageSegmenterSam3"
 "collectra.ImageSegmenterYOLO" = "collectra.tasks.image_segmentation.yolo:ImageSegmenterYOLO"
 "collectra.LLM" = "collectra.tasks.llms:LLM"
+"collectra.LLMClassifier" = "collectra.tasks.llms:LLMClassifier"
 "collectra.LLMCanonicaliser" = "collectra.tasks.canonicalisers:LLMCanonicaliser"
 "collectra.LineDetectorRLSA" = "collectra.tasks.line_detection:LineDetectorRLSA"
 "collectra.LineDetectorSurya" = "collectra.tasks.ocr:LineDetectorSurya"
