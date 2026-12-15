@@ -12,7 +12,7 @@ md_example:
   data: page00076-markdown.md
 
 object_detector:
-  type: collectra.ObjectDetectorYOLO
+  type: collectra.ObjectDetectorRFDETR
   model: object_detector-20260825_131409.pt
   input:
   - bar_img
@@ -28,8 +28,8 @@ object_detector:
     seed: 37
 
 text-detector:
-  type: collectra.ObjectDetectorYOLO
-  model: yolo11n.pt
+  type: collectra.ObjectDetectorRFDETR
+  model: text-detector.pt
   input:
   - human
   - chair

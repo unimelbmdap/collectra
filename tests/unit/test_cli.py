@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Annotated
 import subprocess
 import sys
+from pathlib import Path
+from typing import Annotated
 
 import cappa
-import collectra
 import pytest
 from pydantic import BaseModel
 
+import collectra
 from collectra.cli import Positional, command, group, invoke
-from collectra.main import find_pipeline
-from collectra.main import main
+from collectra.main import find_pipeline, main
 from collectra.pipelines.base import Pipeline
 
 
@@ -431,8 +430,6 @@ def test_cli_import_does_not_import_ml_backends():
 def test_model_task_class_discovery_does_not_import_backends():
     script = (
         "import sys; "
-        "from collectra.tasks.object_detection.yolo import ObjectDetectorYOLO; "
-        "from collectra.tasks.image_classifier.yolo import ImageClassifierYOLO; "
         "from collectra.tasks.object_detection.detr import ObjectDetectorDETR; "
         "from collectra.tasks.object_detection.rfdetr import ObjectDetectorRFDETR; "
         "from collectra.tasks.machine_learning.orienters import ImageOrienter; "
@@ -457,8 +454,8 @@ def test_pipeline_help_with_model_tasks_does_not_import_backends(tmp_path):
         "  ext: collectra\n"
         "  version: 1.0.0\n"
         "detector:\n"
-        "  type: collectra.ObjectDetectorYOLO\n"
-        "  model: model.pt\n"
+        "  type: collectra.ObjectDetectorDETR\n"
+        "  model: default\n"
         "rfdetr_detector:\n"
         "  type: collectra.ObjectDetectorRFDETR\n"
         "  model: model.pth\n"
@@ -489,40 +486,24 @@ def test_training_is_owned_by_concrete_tasks():
 
 
 def test_model_task_classes_have_domain_specific_module_paths():
-    from collectra import (
-        ImageClassifierYOLO,
-        ObjectDetectorDETR,
-        ObjectDetectorRFDETR,
-        ObjectDetectorYOLO,
-    )
+    from collectra import ObjectDetectorDETR, ObjectDetectorRFDETR
 
-    assert ObjectDetectorYOLO.__module__ == "collectra.tasks.object_detection.yolo"
     assert ObjectDetectorDETR.__module__ == "collectra.tasks.object_detection.detr"
     assert ObjectDetectorRFDETR.__module__ == "collectra.tasks.object_detection.rfdetr"
-    assert ImageClassifierYOLO.__module__ == "collectra.tasks.image_classifier.yolo"
-
-
-def test_yolo_task_types_are_siblings():
-    from collectra import ImageClassifierYOLO, ObjectDetectorYOLO, YOLOTask
-
-    assert issubclass(ObjectDetectorYOLO, YOLOTask)
-    assert issubclass(ImageClassifierYOLO, YOLOTask)
-    assert not issubclass(ImageClassifierYOLO, ObjectDetectorYOLO)
 
 
 def test_concrete_model_tasks_own_typed_train_commands(capsys):
-    from collectra import ImageClassifierYOLO, ObjectDetectorDETR
+    from collectra import ImageClassifierTorchvision, ObjectDetectorDETR
 
     app = RuntimeApplication(
         {
-            "classifier": ImageClassifierYOLO("classifier", model="model.pt"),
+            "classifier": ImageClassifierTorchvision("classifier", model="model.pt"),
             "detector": ObjectDetectorDETR("detector", model="default"),
         }
     )
     classifier_help = help_for(app, ["task", "classifier", "train", "--help"], capsys)
     detector_help = help_for(app, ["task", "detector", "train", "--help"], capsys)
 
-    assert "--imgsz" in classifier_help
     assert "--model" in classifier_help
     assert "--output" in classifier_help
     assert "--min-size" in classifier_help

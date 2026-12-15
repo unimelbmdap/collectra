@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from collectra import ObjectDetectorRFDETR, ObjectDetectorYOLO
+from collectra import ObjectDetectorRFDETR
 from collectra.cli import invoke
 from collectra.tasks.object_detection.adaptation_commands import _output_path
 
@@ -14,7 +14,6 @@ from collectra.tasks.object_detection.adaptation_commands import _output_path
     [
         (ObjectDetectorRFDETR, "adapt-input-channels"),
         (ObjectDetectorRFDETR, "adapt-feature-fusion"),
-        (ObjectDetectorYOLO, "adapt-feature-fusion"),
     ],
 )
 def test_command_rejects_invalid_options_before_loading_models(tmp_path, task, command):

@@ -3,7 +3,7 @@
 import yaml
 from PIL import Image as PillowImage
 
-from collectra import Image, ImageCrop, ObjectDetectorRFDETR, ObjectDetectorYOLO
+from collectra import Image, ImageCrop, ObjectDetectorRFDETR
 from collectra.tasks.machine_learning.training import print_distribution_table
 from collectra.types.base import ArtefactNode
 
@@ -29,22 +29,6 @@ def test_empty_annotation_list_is_a_background_image(tmp_path):
     assert ArtefactNode.batch_process(path, nodes) == []
     samples = ArtefactNode.batch_process(path, nodes, include_unlabelled=True)
     assert [type(sample) for sample in samples] == [Image]
-
-
-def test_yolo_background_image_gets_empty_label_and_is_trained(tmp_path):
-    image_path = tmp_path / "background.jpg"
-    PillowImage.new("RGB", (12, 12), "white").save(image_path)
-    image = Image(name="image", data=image_path, partition="training")
-    log = tmp_path / "log"
-    log.mkdir()
-
-    train, val = ObjectDetectorYOLO("detector")._prepare_assets(
-        ["Palynomorph"], log, "validation", "", image
-    )
-
-    assert train == ["background.jpg"]
-    assert val == []
-    assert (log / "background.txt").read_text() == ""
 
 
 def test_rfdetr_background_image_is_kept(tmp_path):

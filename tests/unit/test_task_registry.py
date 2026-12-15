@@ -51,7 +51,7 @@ def test_every_public_task_is_registered():
 
 
 def test_former_names_are_not_registered():
-    assert "collectra.ObjectDetectionYOLO" not in registry.task_entries()
+    assert "collectra.ObjectDetectionRFDETR" not in registry.task_entries()
 
 
 @pytest.mark.parametrize("name", sorted(public_task_names()))
@@ -79,14 +79,16 @@ def test_entries_are_in_name_order():
 
 
 def test_listing_the_tasks_imports_none_of_them():
-    script = textwrap.dedent("""
+    script = textwrap.dedent(
+        """
         import sys
         from collectra import registry
         assert registry.task_entries()
         loaded = [name for name in sys.modules if name.startswith('collectra.tasks.')]
         assert not loaded, loaded
         assert 'torch' not in sys.modules
-    """)
+    """
+    )
     subprocess.run([sys.executable, "-c", script], check=True)
 
 

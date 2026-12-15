@@ -36,9 +36,7 @@ def test_run_task_reports_rich_progress(tmp_path, monkeypatch):
     task = Task("line_reader")
     task.prepare_inputs = lambda parents: [["first"], ["second"], ["third"]]
     task_node = TaskNode("line_reader", task)
-    monkeypatch.setattr(
-        pipeline.node_manager, "get_parents_artefact", lambda node: []
-    )
+    monkeypatch.setattr(pipeline.node_manager, "get_parents_artefact", lambda node: [])
     monkeypatch.setattr(pipeline, "_execute_entries", lambda entry, task: [])
     progress_call = {}
 
@@ -74,8 +72,8 @@ def test_get_task(pipeline, debug):
             isinstance(task, dict) and len(task) > 0
         ), f"Task '{task_name}' should be a non-empty dictionary"
         assert (
-            task.get("type", None) == "collectra.ObjectDetectorYOLO"
-        ), f"Task '{task_name}' should have type 'collectra.ObjectDetectorYOLO'"
+            task.get("type", None) == "collectra.ObjectDetectorRFDETR"
+        ), f"Task '{task_name}' should have type 'collectra.ObjectDetectorRFDETR'"
     except Exception as e:
         debug(e)
 
@@ -106,7 +104,7 @@ def test_train(pipeline, tmp_path, monkeypatch):
 
         monkeypatch.setattr(task, "_train", fake_train)
         monkeypatch.setattr(
-            "collectra.tasks.object_detection.yolo.prepare_object_detection_inputs",
+            "collectra.tasks.object_detection.rfdetr.prepare_object_detection_inputs",
             lambda processed_inputs, *args: processed_inputs,
         )
         monkeypatch.setattr(

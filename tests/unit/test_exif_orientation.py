@@ -209,13 +209,6 @@ def test_baking_leaves_tiffs_alone(tmp_path):
     assert digest(tiff) == before
 
 
-def test_multichannel_loader_reads_displayed_pixels(rotated):
-    from collectra.tasks.image_classifier.yolo_multichannel import load_channels
-
-    channels = load_channels(rotated)
-    assert tuple(channels.shape[1:]) == (100, 50)
-
-
 def test_open_oriented_returns_a_usable_independent_image(rotated):
     from collectra.types.images import open_oriented
 
