@@ -24,7 +24,8 @@ Ultralytics is licensed under AGPL-3.0 and Collectra is Apache-2.0. See
      - ``collectra.ImageSegmentationYOLO``
 
 The tasks keep their names, so a pipeline file that uses them runs the same once
-the package is installed. Without it, the pipeline cannot be loaded.
+the package is installed. Without it, Collectra cannot run a pipeline that uses
+them.
 
 Install both packages together:
 
