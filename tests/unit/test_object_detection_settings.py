@@ -298,3 +298,13 @@ def test_a_device_is_chosen_for_the_machine(monkeypatch):
 def test_something_that_is_not_a_mapping_is_left_for_pydantic_to_reject():
     with pytest.raises(ValidationError):
         ObjectDetectorRFDETR.model_validate("not a task")
+
+
+def test_a_renamed_option_is_read_from_either_name():
+    current = ObjectDetector._current_name
+    assert current("imgsz", "resolution", None, 640) == 640
+    assert current("imgsz", "resolution", None, None) is None
+    with pytest.warns(FutureWarning, match="imgsz.*deprecated.*resolution"):
+        assert current("imgsz", "resolution", 320, None) == 320
+    with pytest.raises(ValueError, match="imgsz.*resolution"):
+        current("imgsz", "resolution", 320, 640)
