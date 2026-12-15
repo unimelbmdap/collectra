@@ -43,6 +43,7 @@ import yaml
 from cappa import Arg
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from rich.markup import escape
+from rich.table import Column
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -129,23 +130,35 @@ class RunProgress:
         *,
         task_index=None,
         task_total=None,
+        label_width: int = 0,
     ):
         self.progress = progress
         self.label = label
         self.names = set(names)  # the tasks the label names
+        # The task number is right-aligned and the label padded to
+        # ``label_width``, so that each task's bar lines up with the others.
         self.prefix = (
-            f"[dim]Task {task_index} of {task_total}[/dim] · "
+            f"[dim]Task {task_index:>{len(str(task_total))}} of {task_total}[/dim] · "
             if task_index is not None and task_total is not None
             else ""
         )
+        self.padding = " " * max(0, label_width - len(label))
         self.task = progress.add_task(
             f"{self.prefix}[bold]{escape(label)}[/bold]", total=total
         )
 
+    @staticmethod
+    def width(task_total: int, label_width: int, status_width: int) -> int:
+        """How wide a task's description is with the longest label and status,
+        so that every task's bar can start in the same column."""
+        prefix = len(f"Task {task_total} of {task_total} · ")
+        return prefix + label_width + len(" · ") + status_width
+
     def status(self, text: str) -> None:
         self.progress.update(
             self.task,
-            description=f"{self.prefix}[bold]{escape(self.label)}[/bold] [dim]·[/dim] {escape(text)}",
+            description=f"{self.prefix}[bold]{escape(self.label)}[/bold]"
+            f"{self.padding} [dim]·[/dim] {escape(text)}",
         )
 
     def file_done(self) -> None:
@@ -428,6 +441,35 @@ class Pipeline(LenientAttributes, BaseModel):
         """Set, show, delete or clear the environment variables stored for this
         pipeline."""
         return self.env
+
+    @command(name="readme")
+    def cli_readme(self, destination: Path, html: bool = False) -> None:
+        """Generate a user README, preserving manually tagged sections."""
+        from collectra.pipelines.readme import write_readme
+
+        write_readme(self, destination, html=html)
+        print(f"README written to {destination}")
+
+    @command(name="docs")
+    def cli_docs(
+        self,
+        output_sphinx: Path | None = None,
+        serve: bool = True,
+        port: int = 0,
+        open_browser: bool = True,
+        theme: str = "readthedocs",
+    ) -> None:
+        """Build and serve Sphinx docs; optionally save their sources."""
+        from collectra.pipelines.documentation import pipeline_docs
+
+        pipeline_docs(
+            self,
+            output_sphinx=output_sphinx,
+            serve=serve,
+            port=port,
+            open_browser=open_browser,
+            theme=theme,
+        )
 
     @command(name="path")
     def cli_path(self) -> None:
@@ -817,6 +859,7 @@ class Pipeline(LenientAttributes, BaseModel):
         self._failures = []
         if not options["single"]:
             self._process_task_files(starting_nodes, options)
+            self._report_kept()
             self._report_failures()
             return
         downstream = {} if options["single"] else self._batchable_tasks(starting_nodes)
@@ -847,6 +890,7 @@ class Pipeline(LenientAttributes, BaseModel):
                     self._process_chunk(starting_nodes, chunk, options, downstream)
             finally:
                 self._run_progress = None
+        self._report_kept()
         self._report_failures()
 
     def _process_task_files(self, starting_nodes: list[TaskNode], options: dict):
@@ -897,10 +941,19 @@ class Pipeline(LenientAttributes, BaseModel):
                 task = node.get_task()
                 self._apply_task_run_overrides(task, options["task_overrides"])
                 size = self._files_per_batch(task)
+                label_width = max(len(each.name) for each in tasks)
+                text_width = RunProgress.width(
+                    len(tasks),
+                    label_width,
+                    max((len(Path(page).name) for page in pages), default=0),
+                )
                 progress = (
                     Progress(
                         SpinnerColumn(),
-                        TextColumn("{task.description}"),
+                        TextColumn(
+                            "{task.description}",
+                            table_column=Column(min_width=text_width, no_wrap=True),
+                        ),
                         BarColumn(),
                         MofNCompleteColumn(),
                         TimeElapsedColumn(),
@@ -918,6 +971,7 @@ class Pipeline(LenientAttributes, BaseModel):
                             [node.name],
                             task_index=index + 1,
                             task_total=len(tasks),
+                            label_width=label_width,
                         )
                         if progress is not None
                         else None
@@ -990,6 +1044,37 @@ class Pipeline(LenientAttributes, BaseModel):
             for page in [*pages, *refused]:
                 if page not in notified:
                     options["page_done"](page)
+
+    def _report_kept(self) -> None:
+        """Say once, at the end of a run, which tasks kept the output they
+        already had, and on how many pages, rather than once for every page."""
+        kept: dict[str, int] = {}
+        for outcomes in self._outcomes.values():
+            for name, outcome in outcomes.items():
+                if outcome == ("skipped", "kept existing output"):
+                    kept[name] = kept.get(name, 0) + 1
+        if not kept:
+            return
+
+        def pages(count: int) -> str:
+            return f"{count} page" + ("" if count == 1 else "s")
+
+        counts = set(kept.values())
+        if len(kept) > 1 and len(counts) == 1:
+            parts = list(kept)
+            each = f" ({pages(counts.pop())} each)"
+        else:
+            parts = [f"{name} ({pages(count)})" for name, count in kept.items()]
+            each = ""
+        names = (
+            parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+        )
+        logger.warning(
+            "Kept the existing output of %s%s. Use --force to run %s again.",
+            names,
+            each,
+            "it" if len(kept) == 1 else "them",
+        )
 
     def _report_failures(self) -> None:
         """Say at the end of a run which tasks failed, since each was only logged."""
@@ -2081,9 +2166,9 @@ class Pipeline(LenientAttributes, BaseModel):
                 for output in self._output_nodes(node)
                 if self._holds_output(output)
             ]
-            logger.warning(
-                "Skipping task '%s' for %s: output already exists in %s. "
-                "Use --force to rerun it and replace that output.",
+            # Said once for the whole run by _report_kept; each page only here.
+            logger.debug(
+                "Kept the existing output of '%s' for %s: %s.",
                 node.name,
                 Path(str(kwargs.get("value", ""))).name or "this file",
                 ", ".join(existing),
@@ -2449,7 +2534,8 @@ class Pipeline(LenientAttributes, BaseModel):
         entries = task.prepare_inputs(parents)
         results = list()
         if len(entries) == 0:
-            logger.warning("No input data found for task %s, skipping.", task.name)
+            # Normal when, say, a detector found no stamps for a stamp reader.
+            logger.debug("Skipping %s: it has nothing to read.", task.name)
             return results
         # Inside an overall bar a per-task bar would only add noise.
         listed = (

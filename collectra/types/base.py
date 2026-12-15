@@ -148,6 +148,22 @@ class Artefact(PositionalFields, EntityMixin, BaseModel, metaclass=ArtefactMeta)
     def __call__(self):
         """The artefact's content."""
 
+    # The GUI's table: the columns this type shows there ("" is a column named
+    # by the artefact's label alone), and whether they hold numbers. A type
+    # with none is left out of the table.
+    tabular_columns: ClassVar[tuple[str, ...]] = ()
+    tabular_numeric: ClassVar[bool] = False
+
+    def tabular(self) -> dict[str, str]:
+        """The text of each of this artefact's cells in the table, by column."""
+        return {}
+
+    def from_tabular(self, column: str, text: str) -> "Artefact":
+        """A copy with the cell in ``column`` changed to ``text``, checked
+        before anything is saved. Raises ValueError, with the reason in plain
+        words, when the text is not a valid value."""
+        raise ValueError("This can't be changed in the table")
+
     @staticmethod
     def file_extensions() -> set[str]:
         """Lower-case file extensions, with the dot, that can hold this type."""

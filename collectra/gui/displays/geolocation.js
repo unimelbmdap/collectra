@@ -39,14 +39,34 @@ function isCurrent(point, view) {
     return point.path === view.page && point.id === view.target_id;
 }
 
-function pinStyle(current, accent) {
+function pinStyle(current, accent, point = {}) {
+    if (point.coordinate_review_status === 'needs_review') {
+        return {radius: current ? 9 : 6, color: '#9a3412', weight: 2,
+            fillColor: '#f59e0b', fillOpacity: 0.35, dashArray: '3 3'};
+    }
     return current
         ? {radius: 9, color: '#fff', weight: 2, fillColor: accent, fillOpacity: 1}
         : {radius: 5, color: '#333', weight: 1, fillColor: '#8a9ba8', fillOpacity: 0.75};
 }
 
 function pointLabel(point) {
-    return point.verbatim ? `${point.page}: ${point.verbatim}` : point.page;
+    const latitude = Math.abs(point.latitude).toFixed(6).replace(/\.?0+$/, '');
+    const longitude = Math.abs(point.longitude).toFixed(6).replace(/\.?0+$/, '');
+    return `${point.page}\n${latitude}° ${point.latitude < 0 ? 'S' : 'N'}, ${longitude}° ${point.longitude < 0 ? 'W' : 'E'}`;
+}
+
+// Review candidates are shown separately, never as a confirmed single pin.
+function mapPoints(points) {
+    return points.flatMap((point) => point.coordinate_review_status === 'needs_review'
+        && point.coordinate_candidates?.length
+        ? point.coordinate_candidates.map((candidate) => ({...point, ...candidate})) : [point]);
+}
+
+function tooltipText(point) {
+    // Leaflet interprets string tooltips as HTML. Use a text node for label data.
+    const text = geoText('span', '', pointLabel(point));
+    text.style.whiteSpace = 'pre-line';
+    return text;
 }
 
 // What the map does when it opens: 'fit' every pin the first time (or
@@ -192,32 +212,36 @@ async function renderGeolocationArtefact(controller, view) {
     const open = (point) => {
         if (typeof window.collectraOpenPage === 'function') window.collectraOpenPage(point.index, view.label);
     };
-    for (const point of data.points) {
+    for (const point of mapPoints(data.points)) {
         if (isCurrent(point, view)) continue;
-        const marker = L.circleMarker([point.latitude, point.longitude], pinStyle(false, accent));
-        marker.bindTooltip(pointLabel(point));
+        const marker = L.circleMarker([point.latitude, point.longitude], pinStyle(false, accent, point));
+        marker.bindTooltip(tooltipText(point));
         marker.on('click', () => open(point));
         others.addLayer(marker);
     }
     others.addTo(map);
 
     // The selected geolocation, on top, with its uncertainty.
-    if (view.uncertainty_m) {
+    if (view.uncertainty_m && view.coordinate_review_status !== 'needs_review') {
         L.circle(here, {radius: view.uncertainty_m, color: accent, weight: 1, fillOpacity: 0.12, interactive: false}).addTo(map);
     }
-    const pin = L.circleMarker(here, pinStyle(true, accent)).addTo(map);
-    pin.bindTooltip(view.label);
-    pin.bringToFront();
+    const selected = mapPoints([{...view, page: view.page.split(/[\\/]/).pop()}]);
+    for (const point of selected) {
+        const pin = L.circleMarker([point.latitude, point.longitude], pinStyle(true, accent, point)).addTo(map);
+        pin.bindTooltip(tooltipText(point));
+        pin.bringToFront();
+    }
 
     const saved = geoSavedViews.get(view.label) || null;
     const inSaved = saved ? map.setView(saved.center, saved.zoom, {animate: false}).getBounds().contains(here) : false;
     const plan = viewPlan({saved, inSaved, count: data.points.length});
     if (plan === 'fit') {
-        const bounds = L.latLngBounds(data.points.map((p) => [p.latitude, p.longitude]));
+        const bounds = L.latLngBounds(mapPoints(data.points).map((p) => [p.latitude, p.longitude]));
         bounds.extend(here);
         map.fitBounds(bounds, {padding: [24, 24], maxZoom: 10});
     } else if (plan === 'centre') {
-        map.setView(here, 8);
+        if (selected.length > 1) map.fitBounds(L.latLngBounds(selected.map(p => [p.latitude, p.longitude])), {padding: [24, 24], maxZoom: 10});
+        else map.setView(here, 8);
     } else if (plan === 'pan') {
         map.panTo(here);
     }
@@ -258,8 +282,8 @@ function createMapTab({rootEl, api, humanize = (label) => label, openPage, curre
         highlight = L.layerGroup().addTo(map);
         const here = points.filter((point) => point.index === current);
         for (const point of here) {
-            const pin = L.circleMarker([point.latitude, point.longitude], pinStyle(true, accent));
-            pin.bindTooltip(pointLabel(point));
+            const pin = L.circleMarker([point.latitude, point.longitude], pinStyle(true, accent, point));
+            pin.bindTooltip(tooltipText(point));
             pin.on('click', () => openPage(point.index, label));
             highlight.addLayer(pin);
         }
@@ -299,15 +323,15 @@ function createMapTab({rootEl, api, humanize = (label) => label, openPage, curre
                 status.textContent += offline;
             });
         }
-        points = data.points;
+        points = mapPoints(data.points);
         pins.clearLayers();
         for (const point of points) {
-            const marker = L.circleMarker([point.latitude, point.longitude], pinStyle(false, accent));
-            marker.bindTooltip(pointLabel(point));
+            const marker = L.circleMarker([point.latitude, point.longitude], pinStyle(false, accent, point));
+            marker.bindTooltip(tooltipText(point));
             marker.on('click', () => openPage(point.index, label));
             pins.addLayer(marker);
         }
-        status.textContent = coverageText(data.pages, data.total) + offline;
+        status.textContent = coverageText(data.pages, data.total) + ` · ${data.points.filter(p => p.coordinate_review_status === 'needs_review').length} need coordinate review · dashed amber = possible position` + offline;
         place(true);
     }
 
@@ -372,7 +396,7 @@ function createMapTab({rootEl, api, humanize = (label) => label, openPage, curre
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
-        tilePresets, chosenPreset, isCurrent, pinStyle, pointLabel, viewPlan, coverageText, isOffline,
+        mapPoints, tilePresets, chosenPreset, isCurrent, pinStyle, pointLabel, viewPlan, coverageText, isOffline,
         chosenLabel, labelChoices, tabPlan, renderGeolocationArtefact, createMapTab,
     };
 } else {

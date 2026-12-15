@@ -311,3 +311,31 @@ def test_a_conversion_becomes_a_geolocation(converter):
 def test_it_is_a_collectra_resource():
     assert collectra.GeoConverter is GeoConverter
     assert load_class_from_string("collectra.GeoConverter") is GeoConverter
+
+
+def test_compact_coordinates_preserve_both_interpretations(converter):
+    found = converter.convert("0.50N-11.10E").geolocation("place")
+    assert found.coordinate_review_status == "needs_review"
+    assert len(found.coordinate_candidates) == 2
+    assert found.coordinate_candidates[1].latitude == pytest.approx(50 / 60)
+    assert found.coordinate_candidates[1].longitude == pytest.approx(11 + 10 / 60)
+    assert "not a confirmed position" in " ".join(found.describe())
+    assert found.display(type("Context", (), {"directory": "/tmp"})())[
+        "coordinate_candidates"
+    ]
+
+
+def test_collection_can_declare_compact_coordinate_format():
+    converter = GeoConverter(name="geo", coordinate_format="degrees_minutes")
+    found = converter.convert("0.50N-11.10E")
+    assert found.latitude == pytest.approx(50 / 60)
+    assert found.coordinate_review_status == "converted_with_assumptions"
+    assert not found.coordinate_candidates
+
+
+def test_explicit_decimal_and_datum_assumptions(converter):
+    found = converter.convert("-37.8136, 144.9631")
+    assert found.coordinate_review_status == "converted_with_assumptions"
+    assert "datum" in found.coordinate_review_reason
+    found = converter.convert("37°48'S 144°58'E WGS84")
+    assert found.coordinate_review_status == "converted_directly"

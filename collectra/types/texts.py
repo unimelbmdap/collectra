@@ -127,6 +127,16 @@ class Text(Artefact):
     def __call__(self) -> str:
         return str(self.data)
 
+    tabular_columns = ("",)
+
+    def tabular(self) -> dict[str, str]:
+        return {"": self()}
+
+    def from_tabular(self, column: str, text: str) -> "Text":
+        if column != "":
+            raise ValueError(f"A text has no column {column!r} in the table")
+        return self.model_copy(update={"data": text})
+
     def display(self, context) -> dict:
         return context.text(self)
 

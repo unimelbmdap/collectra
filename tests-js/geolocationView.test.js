@@ -50,9 +50,12 @@ describe('pins', () => {
         expect(current.radius).toBeGreaterThan(other.radius);
     });
 
-    it('labels a pin with its page and what its label says', () => {
-        expect(pointLabel({ page: 'a.hespi', verbatim: "37°48'S 144°58'E" })).toBe("a.hespi: 37°48'S 144°58'E");
-        expect(pointLabel({ page: 'a.hespi', verbatim: '' })).toBe('a.hespi');
+    it('labels a pin with only its file and coordinates on separate lines', () => {
+        expect(pointLabel({page: 'a.hespi', latitude: -37.8, longitude: 144.9,
+            verbatim: 'label text', coordinate_review_reason: 'review reason'}))
+            .toBe('a.hespi\n37.8° S, 144.9° E');
+        expect(pointLabel({page: 'b.hespi', latitude: 0, longitude: -11.1666666667}))
+            .toBe('b.hespi\n0° N, 11.166667° W');
     });
 });
 
@@ -129,5 +132,20 @@ describe('the Map tab', () => {
         expect(html).toMatch(/openMapKindTab\(\)/);
         expect(html).toMatch(/createMapTab\(/);
         expect(html).toMatch(/\.map-tab-content \{/);
+    });
+});
+
+describe('coordinate review', () => {
+    const {mapPoints} = require('../collectra/gui/displays/geolocation.js');
+    it('shows both alternatives as provisional and retains their provenance', () => {
+        const point = {page: 'sheet', coordinate_review_status: 'needs_review',
+            coordinate_review_reason: 'Ambiguous notation', coordinate_candidates: [
+                {latitude: 0.5, longitude: 11.1, interpretation: 'decimal degrees'},
+                {latitude: 50/60, longitude: 11+10/60, interpretation: 'degrees and minutes'}]};
+        const points = mapPoints([point]);
+        expect(points).toHaveLength(2);
+        expect(points[0].coordinate_review_status).toBe('needs_review');
+        expect(points[1].coordinate_review_reason).toBe('Ambiguous notation');
+        expect(pinStyle(false, '#fff', points[0]).dashArray).toBe('3 3');
     });
 });

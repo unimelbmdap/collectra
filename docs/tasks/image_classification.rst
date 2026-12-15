@@ -11,8 +11,10 @@ or crop. Configure the class names in the task's ``output`` list.
    yolo
    ../torchvision_classifier
    ../huggingface_classifier
+   llm_classifier
 
-Each classifier exposes ``run`` and ``train``. Training uses labelled Links in
+The :doc:`LLM classifier <llm_classifier>` needs no training: a language model
+chooses between classes you describe. The others expose ``run`` and ``train``. Training uses labelled Links in
 Collectra result directories; see :doc:`../quickstart` for an annotated example.
 Torchvision and Hugging Face classifiers support ``--wandb`` as an explicit
 training opt-in.

@@ -222,7 +222,7 @@ def test_resource_settings_are_described_on_the_fields_not_the_docstring(name):
 
 def test_a_task_s_own_settings_come_before_those_every_task_has(cards):
     names = list(cards["collectra.LLM"].settings["properties"])
-    assert names[0] == "model"
+    assert names.index("model") < names.index("collective")
     assert names.index("template") < names.index("collective")
 
 

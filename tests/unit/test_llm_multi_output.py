@@ -343,3 +343,23 @@ def test_text_output_can_name_the_node_it_belongs_to():
     task = reader()
     assert task.text_output("x", name="genus_draft").name == "genus_draft"
     assert task.text_output("x").name == "registration_number_draft"
+
+
+# --- an empty answer ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("empty", ["no parts", "blank text"])
+def test_an_empty_reply_to_one_output_is_an_empty_text_not_a_failure(empty):
+    # Told to reply with nothing when there is nothing to read, a model sends an
+    # empty reply. With one output that is the answer: an empty text, at once.
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    from tests.unit.scripted_llm import USAGE
+
+    parts = [] if empty == "no parts" else [TextPart("")]
+    llm = Scripted(replies=[ModelResponse(parts=parts, usage=USAGE)])
+    task = reader(llm, outputs="note")
+    result = task.run(label("a printed stamp"))
+    assert isinstance(result, Text)
+    assert result() == ""
+    assert len(llm.requests) == 1  # not asked again for text

@@ -31,6 +31,7 @@ _EXPORTS = {
     "ImageSegmenterRFDETR": "collectra.tasks.image_segmentation.rfdetr",
     "ImageSegmentationRFDETR": "collectra.tasks.image_segmentation.rfdetr",  # the former name
     "LLM": "collectra.tasks.llms",
+    "LLMClassifier": "collectra.tasks.llms",
     "LLMCanonicaliser": "collectra.tasks.canonicalisers",
     "GeolocationConverter": "collectra.tasks.geolocation",
     "OCRSuraya": "collectra.tasks.ocr",

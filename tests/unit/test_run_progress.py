@@ -14,6 +14,7 @@ class FakeProgress:
     instances: list["FakeProgress"] = []
 
     def __init__(self, *columns, **kwargs):
+        self.columns = columns
         self.descriptions: list[str] = []
         self.total = None
         self.advanced = 0
@@ -214,3 +215,38 @@ def test_collection_bar_shows_task_position_without_files_suffix(
         )
         assert not any("(files)" in d for d in bar.descriptions)
     assert any("batch of 2 inputs" in d for d in progress.instances[1].descriptions)
+
+
+# --- lining the bars up -------------------------------------------------------
+
+
+def test_task_numbers_are_right_aligned_when_there_are_ten_or_more(progress):
+    from collectra.pipelines.base import RunProgress
+
+    bar = progress()
+    RunProgress(bar, "x", 1, task_index=2, task_total=15)
+    assert plain(bar.descriptions[-1]) == "Task  2 of 15 · x"
+
+
+def test_task_names_are_padded_so_the_page_names_line_up(tmp_path, files, progress):
+    build(tmp_path, batch_size=1, with_tail=True).run(files=files)
+    columns = set()
+    for bar in progress.instances:
+        for description in bar.descriptions:
+            shown = plain(description)
+            if "a.stg" in shown:
+                columns.add(shown.index("a.stg"))
+    assert len(columns) == 1  # "first", "second" and "third" all padded alike
+
+
+def test_every_bar_starts_in_the_same_column(tmp_path, files, progress):
+    from rich.progress import TextColumn
+
+    build(tmp_path, batch_size=1, with_tail=True).run(files=files)
+    widths = set()
+    for bar in progress.instances:
+        (text,) = [c for c in bar.columns if isinstance(c, TextColumn)]
+        widths.add(text.get_table_column().min_width)
+        longest = max(len(plain(d)) for d in bar.descriptions if "a.stg" in d)
+        assert text.get_table_column().min_width >= longest
+    assert len(widths) == 1

@@ -1,7 +1,7 @@
 const { Tab, Panel } = require('../collectra/gui/panelSystem.js');
 const { serializeArrangement, restorePanelTabs } = require('../collectra/gui/arrangement.js');
 const {
-    tableColumnDefs, tableRowIndex, createTableView, cellEditorFor, parseClipboard, formatClipboard, rangeBounds, pasteTargets,
+    tableColumnDefs, tableHeader, compareNumbers, tableRowIndex, createTableView, cellEditorFor, parseClipboard, formatClipboard, rangeBounds, pasteTargets,
     findTableMatches,
 } = require('../collectra/gui/tableView.js');
 
@@ -53,6 +53,41 @@ describe('tableColumnDefs', () => {
 
         expect(defs[1].cellClassRules['table-cell-match']({})).toBe(true);
         expect(defs[1].cellClassRules['table-cell-match-current']({})).toBe(false);
+    });
+});
+
+describe('columns of numbers, such as a geolocation\'s', () => {
+    const parts = {
+        'place:latitude': { label: 'place', column: 'latitude', numeric: true },
+        'place:longitude': { label: 'place', column: 'longitude', numeric: true },
+    };
+    const humanize = (label) => label[0].toUpperCase() + label.slice(1);
+    const defs = () => tableColumnDefs(['title', 'place:latitude', 'place:longitude'], humanize, {}, parts);
+
+    it('are headed by the artefact and the column', () => {
+        expect(tableHeader('place:latitude', parts, humanize)).toBe('Place latitude');
+        expect(tableHeader('title', parts, humanize)).toBe('Title');
+        expect(defs().map((d) => d.headerName)).toEqual(['File', 'Title', 'Place latitude', 'Place longitude']);
+        expect(defs().map((d) => d.field)).toEqual(['name', 'title', 'place:latitude', 'place:longitude']);
+    });
+
+    it('are right-aligned and sorted as numbers, with what is not a number last', () => {
+        const latitude = defs()[2];
+        expect(latitude.type).toBe('rightAligned');
+        expect(latitude.comparator).toBe(compareNumbers);
+        expect(defs()[1].type).toBeUndefined();
+        const sorted = ['10', '-37.8', '', '1 | 3', '2.5'].sort(compareNumbers);
+        expect(sorted).toEqual(['-37.8', '2.5', '10', '1 | 3', '']);
+    });
+
+    it('mark a saved value that is wrong, and say what is wrong', () => {
+        const latitude = defs()[2];
+        const data = { 'place:latitude': '137.8', __editable: ['place:latitude'], __problems: { 'place:latitude': 'Latitude must be between −90 and 90' } };
+        const params = { data, value: '137.8', colDef: { field: 'place:latitude' } };
+        expect(latitude.cellClassRules['table-cell-problem'](params)).toBe(true);
+        expect(latitude.cellClassRules['table-cell-problem']({ data: { __problems: {} } })).toBe(false);
+        expect(latitude.cellClassRules['table-cell-problem']({ data: undefined })).toBe(false);
+        expect(latitude.tooltipValueGetter(params)).toBe('Latitude must be between −90 and 90. Type a new value to put it right.');
     });
 });
 
@@ -462,6 +497,16 @@ describe('pasting into the table', () => {
         expect(lib.nodes[0].data.title).toBe('A');
     });
 
+    it('says why a cell was not saved', async () => {
+        const { view, onStatus } = setup({ saved: [], skipped: [{ index: 0, label: 'title', reason: 'Latitude must be between −90 and 90' }] });
+        view.setRange({ anchor: { row: 0, col: 1 }, focus: { row: 0, col: 1 } });
+
+        view.pasteText('137.8');
+        await new Promise((r) => setTimeout(r));
+
+        expect(onStatus.calls.at(-1)[0]).toBe('Saved 0 cells \u00b7 1 not saved: Latitude must be between −90 and 90');
+    });
+
     it('never writes to the file name column', async () => {
         const { onEdit, view } = setup();
         view.setRange({ anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } });
@@ -487,5 +532,42 @@ describe('the table tab in a saved arrangement', () => {
             makeId: () => 'id' + n++, instancesFor: () => [], labelFor: (g) => g,
         });
         expect(restored.tabs.map((t) => [t.kind, t.label])).toEqual([['table', 'Table']]);
+    });
+});
+
+describe('typing into a cell', () => {
+    const data = {
+        columns: ['place:latitude'],
+        parts: { 'place:latitude': { label: 'place', column: 'latitude', numeric: true } },
+        rows: [{ index: 0, name: 'a', 'place:latitude': '137.8', __editable: ['place:latitude'],
+            __problems: { 'place:latitude': 'Latitude must be between −90 and 90' } }],
+    };
+
+    function typed(result) {
+        const lib = fakeGridLib();
+        const onStatus = jest_fn();
+        const onReload = jest_fn();
+        const onEdit = vi.fn(async () => result);
+        const view = createTableView({ gridEl: gridEl(), agGridLib: lib, onSelect: jest_fn(), onEdit, onStatus, onReload });
+        view.setData(data, 0);
+        const node = lib.nodes[0];
+        return { lib, node, onStatus, onReload, change: (value) => lib.options.onCellValueChanged({
+            newValue: value, oldValue: '137.8', colDef: { field: 'place:latitude' }, data: node.data, node,
+        }) };
+    }
+
+    it('says why it was not saved, and puts the old value back', async () => {
+        const { node, onStatus, onReload, change } = typed({ saved: [], skipped: [{ index: 0, label: 'place:latitude', reason: 'Latitude must be a number of degrees' }] });
+        await change('37S');
+        expect(onStatus.calls.at(-1)[0]).toBe('Not saved: Latitude must be a number of degrees');
+        expect(node.data['place:latitude']).toBe('137.8');
+        expect(onReload.calls).toHaveLength(0);
+    });
+
+    it('reads the table again once a value that was wrong is put right', async () => {
+        const { onStatus, onReload, change } = typed({ saved: [{ index: 0, label: 'place:latitude' }], skipped: [] });
+        await change('37.8');
+        expect(onStatus.calls.at(-1)[0]).toBe('Saved 1 cell');
+        expect(onReload.calls).toHaveLength(1);
     });
 });
