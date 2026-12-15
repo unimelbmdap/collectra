@@ -1,2 +1,6 @@
 tools:
   - path: .   # the whole repository: collectra
+    name: Collectra
+    guides:
+      - link: https://unimelbmdap.github.io/collectra
+        title: Collectra documentation
