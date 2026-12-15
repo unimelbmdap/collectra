@@ -15,12 +15,8 @@ _EXPORTS = {
     "Collectra": "collectra.pipelines.base",  # the former name of Pipeline
     "Task": "collectra.tasks.base",
     "TaskNode": "collectra.tasks.base",
-    "YOLOTask": "collectra.tasks.machine_learning.yolo",
     "ObjectDetector": "collectra.tasks.object_detection.base",
     "ObjectDetectionTask": "collectra.tasks.object_detection.base",  # the former name
-    "ObjectDetectorYOLO": "collectra.tasks.object_detection.yolo",
-    "ObjectDetectionYOLO": "collectra.tasks.object_detection.yolo",  # the former name
-    "ImageClassifierYOLO": "collectra.tasks.image_classifier.yolo",
     "ImageClassifierTorchvision": "collectra.tasks.image_classifier.torchvision",
     "ImageClassifierHuggingFace": "collectra.tasks.image_classifier.huggingface",
     "ObjectDetectorDETR": "collectra.tasks.object_detection.detr",
@@ -34,8 +30,6 @@ _EXPORTS = {
     "ImageSegmentationSam3": "collectra.tasks.image_segmentation.sam3",  # the former name
     "ImageSegmenterRFDETR": "collectra.tasks.image_segmentation.rfdetr",
     "ImageSegmentationRFDETR": "collectra.tasks.image_segmentation.rfdetr",  # the former name
-    "ImageSegmenterYOLO": "collectra.tasks.image_segmentation.yolo",
-    "ImageSegmentationYOLO": "collectra.tasks.image_segmentation.yolo",  # the former name
     "LLM": "collectra.tasks.llms",
     "LLMCanonicaliser": "collectra.tasks.canonicalisers",
     "GeolocationConverter": "collectra.tasks.geolocation",

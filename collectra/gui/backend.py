@@ -1457,7 +1457,7 @@ class GUIBackend(ChatAPI, GeolocationAPI):
         active_ids, can use node_types[label] to show the node's real type,
         and node_ids[label] to show the real results.yaml id(s) — a list,
         not a single value, since a detector-type node (e.g.
-        collectra.ObjectDetectorYOLO) declares one output label in the
+        collectra.ObjectDetectorRFDETR) declares one output label in the
         pipeline but can produce any number of real instances per page
         (one per detected object), all sharing that same label.
         node_parents supplies each instance's actual direct parent ids so
