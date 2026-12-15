@@ -212,7 +212,6 @@ pyproject-cappa.toml
 docs/rfdetr_multichannel_review.md
 adapt-rfdetr.py
 adapt-rfdetr-feature-fusion.py
-adapt-yolo-feature-fusion.py
 build-htr.sh
 hespi-add-links.py
 hespi-fix-link-parents.py

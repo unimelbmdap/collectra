@@ -33,7 +33,7 @@ jobs:
       run: |
         uv sync --locked --python ${{ matrix.python-version }} --group dev
         uv run --locked --python ${{ matrix.python-version }} python -c "import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ('torch', 'torchvision', 'timm', 'rfdetr', 'transformers', 'ultralytics', 'drawyolo', 'ensemble_boxes', 'numba', 'llvmlite', 'llmloader'))"
-        uv run --locked --python ${{ matrix.python-version }} pytest tests/unit/test_optional_ml.py tests/unit/test_optional_yolo.py tests/unit/test_line_detector_rlsa.py
+        uv run --locked --python ${{ matrix.python-version }} pytest tests/unit/test_optional_ml.py tests/unit/test_line_detector_rlsa.py
     - name: Check built wheel outside the checkout
       # Validate the distributable outside the checkout before installing ML extras.
       run: |
@@ -43,7 +43,7 @@ jobs:
     # runs the core checks above.
     - name: Install ML dependencies for Python ${{ matrix.python-version }}
       if: matrix.python-version != '3.15'
-      run: uv sync --python ${{ matrix.python-version }} --group dev --extra ml --extra yolo
+      run: uv sync --python ${{ matrix.python-version }} --group dev --extra ml
     - name: Run Tests
       if: matrix.python-version != '3.15'
-      run: uv run --extra ml --extra yolo --python ${{ matrix.python-version }} pytest
+      run: uv run --extra ml --python ${{ matrix.python-version }} pytest
