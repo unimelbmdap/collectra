@@ -332,6 +332,50 @@ class TestPartitionFiles:
         assert len(calls) == 1
         assert len(calls[0].args[0]) == 7
 
+    @pytest.mark.parametrize(
+        "total, expected",
+        [(69, [48, 11, 10]), (351, [246, 53, 52]), (20, [14, 3, 3])],
+    )
+    @pytest.mark.parametrize("value_type", ["percentage", "float"])
+    @patch("collectra.partition.assign_partition_label_to_files")
+    def test_shares_of_the_whole_leave_no_file_out(
+        self, mock_assign, value_type, total, expected
+    ):
+        """Shares adding up to 100% give every file a partition, the leftovers going to the largest remainders."""
+        files = [Path(f"/fake/{i}.jpg") for i in range(total)]
+
+        partition_files(
+            files,
+            {"train": 0.7, "validation": 0.15, "test": 0.15},
+            value_type,
+            seed=42,
+        )
+
+        calls = mock_assign.call_args_list
+        assert [len(c.args[0]) for c in calls] == expected
+        assert [c.args[1] for c in calls] == ["train", "validation", "test"]
+        assigned = [file for c in calls for file in c.args[0]]
+        assert sorted(assigned) == sorted(files)
+
+    @patch("collectra.partition.assign_partition_label_to_files")
+    def test_shares_under_the_whole_leave_the_rest_out(self, mock_assign):
+        """Shares adding up to less than 100% still leave the rest unassigned."""
+        files = [Path(f"/fake/{i}.jpg") for i in range(9)]
+
+        partition_files(files, {"train": 0.5}, "percentage", seed=42)
+
+        assert len(mock_assign.call_args_list[0].args[0]) == 4
+
+    @patch("collectra.partition.assign_partition_label_to_files")
+    def test_shares_of_part_get_their_leftover_file(self, mock_assign):
+        """Shares adding up to 80% of 10 files give out all 8, though each rounds down alone."""
+        files = [Path(f"/fake/{i}.jpg") for i in range(10)]
+
+        partition_files(files, {"train": 0.45, "test": 0.35}, "percentage", seed=42)
+
+        sizes = [len(c.args[0]) for c in mock_assign.call_args_list]
+        assert sizes == [5, 3]
+
     def test_none_value_type_raises(self):
         """Should raise ValueError when value_type is None."""
         with pytest.raises(ValueError, match="Value type must be determined"):

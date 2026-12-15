@@ -302,19 +302,39 @@ def partition_files(
     random.shuffle(files)
     total_files = len(files)
 
-    for label, value in partitions.items():
-        match value_type:
-            case "percentage":
-                num_files = int(value * total_files)
-            case "integer":
-                num_files = int(value)
-            case "float":
-                num_files = int(value * total_files)
-            case _:
-                raise ValueError(f"Unknown value type: {value_type}")
+    match value_type:
+        case "percentage" | "float":
+            sizes = _share_sizes(partitions, total_files)
+        case "integer":
+            sizes = {label: int(value) for label, value in partitions.items()}
+        case _:
+            raise ValueError(f"Unknown value type: {value_type}")
+    for label, num_files in sizes.items():
         partition_files = files[:num_files]
         files = files[num_files:]
         assign_partition_label_to_files(partition_files, label, progress=progress)
+
+
+def _share_sizes(partitions: dict[str, int | float], total: int) -> dict[str, int]:
+    """Turns shares of the files into counts that give out every file the shares cover.
+
+    Each partition first gets its share rounded down. Rounding each share alone
+    can leave files over (70/15/15 of 69 files gives 48 + 10 + 10), so the files
+    the shares cover together are then given out one at a time, to the
+    partitions whose shares lost the most in rounding. Shares adding up to 100%
+    so give every file a partition.
+    """
+    # The tolerance stops 0.15 * 20 = 2.9999999999999996 rounding down to 2.
+    tolerance = 1e-9
+    exact = {label: value * total for label, value in partitions.items()}
+    sizes = {label: int(share + tolerance) for label, share in exact.items()}
+    covered = int(sum(exact.values()) + tolerance)
+    by_remainder = sorted(
+        exact, key=lambda label: exact[label] - sizes[label], reverse=True
+    )
+    for label in by_remainder[: covered - sum(sizes.values())]:
+        sizes[label] += 1
+    return sizes
 
 
 def process_partitions(
