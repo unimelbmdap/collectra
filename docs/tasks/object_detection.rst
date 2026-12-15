@@ -8,7 +8,7 @@ Use annotated crops with source-image relationships for training.
 .. toctree::
    :maxdepth: 1
 
-   object_detection_yolo
+   yolo
    object_detection_rfdetr
    object_detection_detr
    object_detection_sam3
@@ -25,7 +25,7 @@ declares the settings they have in common. Give them in the task's
 .. code-block:: yaml
 
     label_detector:
-      type: collectra.ObjectDetectorYOLO
+      type: collectra.ObjectDetectorRFDETR
       model: label_detector.pt
       input: specimen_sheet
       output: [primary_label, handwritten_data]
@@ -35,7 +35,7 @@ declares the settings they have in common. Give them in the task's
 
 Each detector's page lists all its settings, with their defaults. Each
 backend keeps the training defaults that suit its library (for example
-``batch`` is 16 for YOLO, 4 for RF-DETR and 2 for DETR).
+``batch`` is 4 for RF-DETR and 2 for DETR).
 
 ``orient`` turns the crops of the outputs it names upright as they are made,
 as :doc:`image_orientation` does, and saves them facing the predicted way up.
@@ -53,10 +53,9 @@ downloaded from Hugging Face on first use and cached.
       output: [primary_label, stamp, swatch, scale]
       orient: [primary_label, stamp, scale]
 
-Settings only one backend has, such as YOLO's ``iou``, are listed in its own
-page. A setting a detector does not know is reported with a warning, naming the
-settings it does understand. The old name ``imgsz`` and YOLO's ``lr0`` are still
-accepted, with a warning, as ``resolution`` and ``learning_rate``.
+Settings only one backend has are listed in its own page. A setting a detector does not know is reported with a warning, naming the
+settings it does understand. The old name ``imgsz`` is still accepted, with a warning,
+as ``resolution``.
 
 To write your own detector, subclass ``ObjectDetector`` and implement
 ``_init_model``, ``run`` and ``train``. ``run`` should return its crops through
