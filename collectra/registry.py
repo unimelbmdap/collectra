@@ -36,6 +36,8 @@ __all__ = [
     "ExampleError",
     "RESOURCE_GROUP",
     "TASK_GROUP",
+    "MOVED_TASKS",
+    "TaskNotInstalled",
     "TaskUnavailable",
     "UnknownExample",
     "UnknownTask",
@@ -43,6 +45,7 @@ __all__ = [
     "examples",
     "load_resource",
     "load_task",
+    "not_installed",
     "resolve_task",
     "resource_entries",
     "resource_package",
@@ -55,6 +58,21 @@ RESOURCE_GROUP = "collectra.resources"
 EXAMPLE_GROUP = "collectra.examples"
 RECIPE_FILE = "recipe.yaml"
 
+# Tasks that moved out of Collectra, by the name a pipeline file may still give.
+MOVED_TASKS = {
+    "collectra.ObjectDetectorYOLO": "collectra_yolo.ObjectDetectorYOLO",
+    "collectra.ObjectDetectionYOLO": "collectra_yolo.ObjectDetectorYOLO",
+    "collectra.ImageClassifierYOLO": "collectra_yolo.ImageClassifierYOLO",
+    "collectra.ImageSegmenterYOLO": "collectra_yolo.ImageSegmenterYOLO",
+    "collectra.ImageSegmentationYOLO": "collectra_yolo.ImageSegmenterYOLO",
+}
+
+# How to install each package that tasks moved to.
+PACKAGE_INSTALLS = {
+    "collectra_yolo": 'pip install "collectra_yolo @ '
+    'git+https://github.com/unimelbmdap/collectra_yolo.git"',
+}
+
 
 class UnknownTask(KeyError):
     """No installed package registers a task (or resource) by that name."""
@@ -65,6 +83,26 @@ class UnknownTask(KeyError):
 
 class TaskUnavailable(ImportError):
     """A task is registered, but its code cannot be imported here."""
+
+
+class TaskNotInstalled(ImportError):
+    """A task is in a package that is not installed, such as collectra_yolo."""
+
+
+def not_installed(type_name: str) -> TaskNotInstalled | None:
+    """The error for a task whose package is not installed, saying how to install it.
+
+    None when the name belongs to no package Collectra knows how to install.
+    """
+    new_name = MOVED_TASKS.get(type_name, type_name)
+    package = new_name.partition(".")[0]
+    if package not in PACKAGE_INSTALLS:
+        return None
+    moved = f"is now {new_name}," if new_name != type_name else "is"
+    return TaskNotInstalled(
+        f"{type_name} {moved} in the {package} package, which is not installed. "
+        f"Install it with: {PACKAGE_INSTALLS[package]}"
+    )
 
 
 def _entry_points(group: str) -> list[EntryPoint]:
@@ -118,8 +156,11 @@ def resolve_task(name: str) -> str:
     is not enough: the error names both.
     """
     entries = task_entries()
+    name = MOVED_TASKS.get(name, name)
     if name in entries:
         return name
+    if missing := not_installed(name):
+        raise UnknownTask(str(missing))
     matches = [full for full in entries if full.rpartition(".")[2] == name]
     if len(matches) == 1:
         return matches[0]

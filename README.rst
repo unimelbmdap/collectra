@@ -328,9 +328,10 @@ Built-in task types include:
 * ``collectra.ImageClassifierTorchvision`` and
   ``collectra.ImageClassifierHuggingFace``: classify images or crops, producing
   ``Link`` artefacts that retain a reference to the classified image.
-* ``collectra.ObjectDetectorYOLO``, ``collectra.ImageClassifierYOLO`` and
-  ``collectra.ImageSegmenterYOLO``: the YOLO tasks, provided by the separate
-  collectra_yolo package.
+* ``collectra_yolo.ObjectDetectorYOLO``, ``collectra_yolo.ImageClassifierYOLO``
+  and ``collectra_yolo.ImageSegmenterYOLO``: the YOLO tasks, provided by the
+  separate collectra_yolo package. Pipelines that still give their old names,
+  such as ``collectra.ObjectDetectorYOLO``, run the same once it is installed.
 * ``collectra.LLM``: process inputs with a configured language model.
 
 Choose model weights trained for the objects or classes in your collection.

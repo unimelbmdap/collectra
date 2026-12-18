@@ -542,5 +542,5 @@ Settings
 YOLO segmentation
 -----------------
 
-``ImageSegmenterYOLO`` is part of the separate collectra_yolo package. See
-:doc:`yolo`.
+``collectra_yolo.ImageSegmenterYOLO`` is part of the separate collectra_yolo
+package. See :doc:`yolo`.

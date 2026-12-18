@@ -76,12 +76,14 @@ def __getattr__(name: str):
 def _registered_task(name: str, error: KeyError):
     """A task another package registers as ``collectra.<name>``, as pipeline files name it."""
     if not name.startswith("_"):
-        from .registry import UnknownTask, load_task
+        from .registry import MOVED_TASKS, UnknownTask, load_task, not_installed
 
+        full_name = f"{__name__}.{name}"
         try:
-            return load_task(f"{__name__}.{name}")
+            return load_task(MOVED_TASKS.get(full_name, full_name))
         except UnknownTask:
-            pass
+            if full_name in MOVED_TASKS:
+                raise not_installed(full_name) from error
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from error
 
 

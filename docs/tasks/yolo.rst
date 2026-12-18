@@ -12,20 +12,30 @@ Ultralytics is licensed under AGPL-3.0 and Collectra is Apache-2.0. See
 
    * - Task
      - What it does
-     - Also known as
-   * - ``collectra.ObjectDetectorYOLO``
+     - Former names
+   * - ``collectra_yolo.ObjectDetectorYOLO``
      - Finds regions of an image, such as labels
-     - ``collectra.ObjectDetectionYOLO``
-   * - ``collectra.ImageClassifierYOLO``
+     - ``collectra.ObjectDetectorYOLO``, ``collectra.ObjectDetectionYOLO``
+   * - ``collectra_yolo.ImageClassifierYOLO``
      - Sorts images into classes, such as kinds of label
-     -
-   * - ``collectra.ImageSegmenterYOLO``
+     - ``collectra.ImageClassifierYOLO``
+   * - ``collectra_yolo.ImageSegmenterYOLO``
      - Outlines each object of a kind, such as each specimen
-     - ``collectra.ImageSegmentationYOLO``
+     - ``collectra.ImageSegmenterYOLO``, ``collectra.ImageSegmentationYOLO``
 
-The tasks keep their names, so a pipeline file that uses them runs the same once
-the package is installed. Without it, Collectra cannot run a pipeline that uses
-them.
+In a pipeline file, give the task's type as its new name:
+
+.. code-block:: yaml
+
+    detect_labels:
+      type: collectra_yolo.ObjectDetectorYOLO
+      model: models/labels.pt
+      input: image
+      output: [label]
+
+A pipeline file that gives a former name, such as ``collectra.ObjectDetectorYOLO``,
+runs the same once collectra_yolo is installed. Without collectra_yolo, Collectra
+cannot run a pipeline that uses these tasks, and says how to install it.
 
 Install both packages together:
 
