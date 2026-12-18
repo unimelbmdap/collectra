@@ -61,6 +61,7 @@ from utils.get_types import get_param_types, get_return_type, unpack_types
 
 from ..commons.base import LenientAttributes, TaskContext
 from ..commons.results import Results, pop_header, put_header
+from .. import registry
 from ..logger import get_logger
 from ..resources.base import Resource
 from ..tasks.base import (
@@ -2822,7 +2823,7 @@ class Pipeline(LenientAttributes, BaseModel):
             if not isinstance(data, dict) or "type" not in data:
                 continue
 
-            cls_ = load_class_from_string(data.pop("type"))
+            cls_ = self._load_type(data.pop("type"))
             data = self._check_data_assignment(self.data, data)
             if issubclass(cls_, Resource):
                 # Kept by name, reused across connects, and never a graph node.
@@ -2835,6 +2836,17 @@ class Pipeline(LenientAttributes, BaseModel):
                 self._process_task_node(obj, data, relations)
             else:
                 self.node_manager.add_artefact_node(name, obj=obj)
+
+    @staticmethod
+    def _load_type(type_name: str) -> type:
+        """The class an entry's ``type`` names, saying what to install when its package is missing."""
+        try:
+            return load_class_from_string(type_name)
+        except ModuleNotFoundError as error:
+            missing = registry.not_installed(type_name)
+            if missing is None or error.name != type_name.partition(".")[0]:
+                raise
+            raise missing from error
 
     def _create_or_reuse_object(self, name: str, cls_: type, data: dict):
         """Create new object or reuse existing task from graph."""

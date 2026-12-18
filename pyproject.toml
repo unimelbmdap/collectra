@@ -64,10 +64,6 @@ ml = [
     "rfdetr[train,loggers] (>=1.6.5.post0)",
     "pydantic-ai-slim[anthropic,google,mistral,openai]>=2.56.0",
 ]
-yolo = [
-    "ultralytics (>=8.4.160)",
-    "drawyolo (>=0.1.3)",
-]
 # Meta's SAM 3 needs triton, which only has Linux wheels, and leaves most of its
 # own dependencies undeclared. Install with `uv sync --extra sam3` on a Linux GPU machine.
 sam3 = [
@@ -143,11 +139,9 @@ utils = "utils.main:app"
 "collectra.GeolocationConverter" = "collectra.tasks.geolocation:GeolocationConverter"
 "collectra.ImageClassifierHuggingFace" = "collectra.tasks.image_classifier.huggingface:ImageClassifierHuggingFace"
 "collectra.ImageClassifierTorchvision" = "collectra.tasks.image_classifier.torchvision:ImageClassifierTorchvision"
-"collectra.ImageClassifierYOLO" = "collectra.tasks.image_classifier.yolo:ImageClassifierYOLO"
 "collectra.ImageOrienter" = "collectra.tasks.machine_learning.orienters:ImageOrienter"
 "collectra.ImageSegmenterRFDETR" = "collectra.tasks.image_segmentation.rfdetr:ImageSegmenterRFDETR"
 "collectra.ImageSegmenterSam3" = "collectra.tasks.image_segmentation.sam3:ImageSegmenterSam3"
-"collectra.ImageSegmenterYOLO" = "collectra.tasks.image_segmentation.yolo:ImageSegmenterYOLO"
 "collectra.LLM" = "collectra.tasks.llms:LLM"
 "collectra.LLMClassifier" = "collectra.tasks.llms:LLMClassifier"
 "collectra.LLMCanonicaliser" = "collectra.tasks.canonicalisers:LLMCanonicaliser"
@@ -158,7 +152,6 @@ utils = "utils.main:app"
 "collectra.ObjectDetectorDETR" = "collectra.tasks.object_detection.detr:ObjectDetectorDETR"
 "collectra.ObjectDetectorRFDETR" = "collectra.tasks.object_detection.rfdetr:ObjectDetectorRFDETR"
 "collectra.ObjectDetectorSam3" = "collectra.tasks.object_detection.sam3:ObjectDetectorSam3"
-"collectra.ObjectDetectorYOLO" = "collectra.tasks.object_detection.yolo:ObjectDetectorYOLO"
 
 [project.entry-points."collectra.resources"]
 "collectra.EntityLookup" = "collectra.resources.entity_lookup:EntityLookup"

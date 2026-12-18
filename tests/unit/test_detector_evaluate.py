@@ -5,7 +5,7 @@ import pytest
 import yaml
 from PIL import Image as PILImage
 
-from collectra import ObjectDetectorRFDETR, ObjectDetectorYOLO
+from collectra import ObjectDetectorRFDETR
 from collectra.cli import CLI_KIND
 from collectra.pipelines.base import Pipeline
 from collectra.tasks.object_detection.base import ObjectDetector
@@ -320,7 +320,7 @@ def test_a_crop_found_inside_a_crop_is_compared_where_it_is(folder, tmp_path):
 
 
 def test_every_object_detector_has_the_evaluate_command():
-    for cls in (ObjectDetectorYOLO, ObjectDetectorRFDETR, Scripted):
+    for cls in (ObjectDetectorRFDETR, Scripted):
         assert cls.evaluate is ObjectDetector.evaluate
     assert getattr(ObjectDetector.evaluate, CLI_KIND) == "command"
 

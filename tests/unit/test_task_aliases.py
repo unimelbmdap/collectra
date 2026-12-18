@@ -11,9 +11,7 @@ import collectra.tasks
 RENAMED = [
     ("ImageSegmentationSam3", "ImageSegmenterSam3", "image_segmentation.sam3"),
     ("ImageSegmentationRFDETR", "ImageSegmenterRFDETR", "image_segmentation.rfdetr"),
-    ("ImageSegmentationYOLO", "ImageSegmenterYOLO", "image_segmentation.yolo"),
     ("ObjectDetectionTask", "ObjectDetector", "object_detection.base"),
-    ("ObjectDetectionYOLO", "ObjectDetectorYOLO", "object_detection.yolo"),
     ("ObjectDetectionDETR", "ObjectDetectorDETR", "object_detection.detr"),
     ("ObjectDetectionRFDETR", "ObjectDetectorRFDETR", "object_detection.rfdetr"),
 ]

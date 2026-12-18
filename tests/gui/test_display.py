@@ -178,14 +178,19 @@ def test_unchanged_text_does_not_rewrite_results(backend):
     content = view(backend, "text")["text"]
     path = Path(backend._yaml_path)
     before = path.stat().st_mtime_ns
-    assert backend.update_display_text("text", content) == {"success": True, "changed": False}
+    assert backend.update_display_text("text", content) == {
+        "success": True,
+        "changed": False,
+    }
     assert path.stat().st_mtime_ns == before
 
 
 def test_failed_inline_save_can_be_retried(backend, monkeypatch):
     original = backend._collectra_file.__class__.save
+
     def fail(*args, **kwargs):
         raise OSError("Disk full")
+
     monkeypatch.setattr(backend._collectra_file.__class__, "save", fail)
     assert not backend.update_display_text("text", "retry this")["success"]
     monkeypatch.setattr(backend._collectra_file.__class__, "save", original)
@@ -198,13 +203,22 @@ def test_delayed_autosave_targets_original_page(backend, tmp_path):
     original = Path(backend._yaml_path)
     other = tmp_path / "other.collectra"
     other.mkdir()
-    (other / "results.yaml").write_text(yaml.safe_dump({
-        "text": {"type": "collectra.Text", "id": "text", "data": "other page"},
-    }))
+    (other / "results.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "text": {"type": "collectra.Text", "id": "text", "data": "other page"},
+            }
+        )
+    )
     assert backend.load_yaml(str(other / "results.yaml"))["success"]
-    assert backend.update_display_text("text", "saved old page", str(original))["success"]
+    assert backend.update_display_text("text", "saved old page", str(original))[
+        "success"
+    ]
     assert yaml.safe_load(original.read_text())["text"]["data"] == "saved old page"
-    assert yaml.safe_load((other / "results.yaml").read_text())["text"]["data"] == "other page"
+    assert (
+        yaml.safe_load((other / "results.yaml").read_text())["text"]["data"]
+        == "other page"
+    )
     assert view(backend, "text")["text"] == "other page"
 
 
@@ -415,50 +429,33 @@ def test_explicit_text_path_save(backend):
 
 
 def test_rotate_image_and_descendants_persist(backend):
-    before = backend._graph.get_node('crop').model_dump()
-    assert backend.rotate_image_clockwise('image')['success']
-    for node_id in ['image', 'crop', 'child', 'different']:
-        assert backend._graph.get_node(node_id).orientation == 'west'
-    assert backend._graph.get_node('text').orientation == 'north'
+    before = backend._graph.get_node("crop").model_dump()
+    assert backend.rotate_image_clockwise("image")["success"]
+    for node_id in ["image", "crop", "child", "different"]:
+        assert backend._graph.get_node(node_id).orientation == "west"
+    assert backend._graph.get_node("text").orientation == "north"
     saved = yaml.safe_load(Path(backend._yaml_path).read_text())
-    assert saved['crop']['orientation'] == 'west'
-    for key in ['x_center', 'y_center', 'width_relative', 'height_relative']:
-        assert saved['crop'][key] == before[key]
-    assert view(backend, 'crop')['annotations'][0]['crop_region']['x_center'] == pytest.approx(2 / 3)
+    assert saved["crop"]["orientation"] == "west"
+    for key in ["x_center", "y_center", "width_relative", "height_relative"]:
+        assert saved["crop"][key] == before[key]
+    assert view(backend, "crop")["annotations"][0]["crop_region"][
+        "x_center"
+    ] == pytest.approx(2 / 3)
     for _ in range(3):
-        assert backend.rotate_image_clockwise('image')['success']
-    assert backend._graph.get_node('image').orientation == 'north'
+        assert backend.rotate_image_clockwise("image")["success"]
+    assert backend._graph.get_node("image").orientation == "north"
 
 
 def test_rotate_crop_via_link_leaves_parent_and_siblings(backend):
-    assert backend.rotate_image_clockwise('link')['success']
-    assert backend._graph.get_node('crop').orientation == 'west'
-    assert backend._graph.get_node('child').orientation == 'west'
-    assert backend._graph.get_node('image').orientation == 'north'
-    assert backend._graph.get_node('different').orientation == 'north'
-    assert not backend.rotate_image_clockwise('text')['success']
+    assert backend.rotate_image_clockwise("link")["success"]
+    assert backend._graph.get_node("crop").orientation == "west"
+    assert backend._graph.get_node("child").orientation == "west"
+    assert backend._graph.get_node("image").orientation == "north"
+    assert backend._graph.get_node("different").orientation == "north"
+    assert not backend.rotate_image_clockwise("text")["success"]
 
 
-def test_unannotated_detector_output_has_crop_type(tmp_path):
-    from collectra import Pipeline
-
-    pipeline_file = tmp_path / "pipeline.yaml"
-    pipeline_file.write_text(
-        "collectra_pipeline_metadata: {name: test, ext: sandglass, version: '1.0'}\n"
-        "detector:\n"
-        "  type: collectra.ObjectDetectorYOLO\n"
-        "  input: image\n"
-        "  output: sandglass\n"
-    )
-    graph = Pipeline.from_file(pipeline_file).gui_graph()
-    nodes = {node["id"]: node for node in graph["nodes"]}
-    assert nodes["sandglass"]["detail"] == "collectra.ImageCrop"
-    assert nodes["image"]["detail"] == "collectra.Image"
-
-
-@pytest.mark.parametrize(
-    "task_type", ["ObjectDetectorRFDETR", "ObjectDetectorDETR"]
-)
+@pytest.mark.parametrize("task_type", ["ObjectDetectorRFDETR", "ObjectDetectorDETR"])
 def test_unannotated_detector_output_has_crop_type_for_every_detector(
     tmp_path, task_type
 ):
@@ -478,10 +475,16 @@ def test_unannotated_detector_output_has_crop_type_for_every_detector(
 
 
 def test_active_node_ids_reuse_loaded_page_graph(backend, monkeypatch):
-    backend._collectra_folders = [{"path": str(Path(backend._yaml_path).parent), "yaml_path": backend._yaml_path}]
+    backend._collectra_folders = [
+        {"path": str(Path(backend._yaml_path).parent), "yaml_path": backend._yaml_path}
+    ]
+
     def unexpected_reload(*args, **kwargs):
         raise AssertionError("The loaded page should not be read again")
-    monkeypatch.setattr("collectra.gui.backend.CollectraFile.from_data", unexpected_reload)
+
+    monkeypatch.setattr(
+        "collectra.gui.backend.CollectraFile.from_data", unexpected_reload
+    )
     result = backend.get_active_node_ids(0)
     assert result["success"]
     assert "image" in result["active_ids"]
@@ -489,6 +492,7 @@ def test_active_node_ids_reuse_loaded_page_graph(backend, monkeypatch):
     assert result["node_parents"]["image"] == []
     assert result["node_parents"]["crop"] == ["image"]
     assert result["node_parents"]["child"] == ["crop"]
+
 
 def test_external_artefact_publishes_renderer_beside_python_module(
     tmp_path, monkeypatch
@@ -501,7 +505,8 @@ def test_external_artefact_publishes_renderer_beside_python_module(
         "export default function({element, view}) { element.textContent = view.value; }"
     )
     (package / "measurement.js").write_text(source)
-    (package / "measurement.py").write_text("""
+    (package / "measurement.py").write_text(
+        """
 from pathlib import Path
 from collectra.types.base import Artefact
 
@@ -514,7 +519,8 @@ class Measurement(Artefact):
     def display(self, context):
         return {"kind": "external-measurement", "value": self.value,
                 "renderer": context.renderer(Path(__file__).with_suffix(".js"))}
-""")
+"""
+    )
     monkeypatch.syspath_prepend(str(tmp_path))
     results = tmp_path / "results"
     results.mkdir()
@@ -610,22 +616,47 @@ def with_classifier(backend, inputs=("crop",), output_type="collectra.Link"):
     """A graph with a task that outputs ``link`` and ``printed``, and one elsewhere."""
 
     def artefact(name, types):
-        return {"id": name, "nodeType": "Artefact", "types": types, "inputs": [], "outputs": []}
+        return {
+            "id": name,
+            "nodeType": "Artefact",
+            "types": types,
+            "inputs": [],
+            "outputs": [],
+        }
 
     nodes = [
-        {"id": "classify", "nodeType": "Task", "types": [], "inputs": list(inputs), "outputs": ["link", "printed"]},
+        {
+            "id": "classify",
+            "nodeType": "Task",
+            "types": [],
+            "inputs": list(inputs),
+            "outputs": ["link", "printed"],
+        },
         artefact("link", [output_type]),
         artefact("printed", [output_type]),
-        {"id": "other", "nodeType": "Task", "types": [], "inputs": ["x"], "outputs": ["a"]},
+        {
+            "id": "other",
+            "nodeType": "Task",
+            "types": [],
+            "inputs": ["x"],
+            "outputs": ["a"],
+        },
         artefact("a", ["collectra.Link"]),
     ]
-    backend._pipeline = SimpleNamespace(ext="collectra", gui_graph=lambda: {"nodes": nodes})
+    backend._pipeline = SimpleNamespace(
+        ext="collectra", gui_graph=lambda: {"nodes": nodes}
+    )
 
 
 def test_a_classifier_task_names_the_link_it_sets_and_offers_its_classes(backend):
     with_classifier(backend)
     assert view(backend, "crop")["links"] == [
-        {"id": "link", "name": "link", "task": "classify", "options": ["link", "printed"]}
+        {
+            "id": "link",
+            "name": "link",
+            "task": "classify",
+            "options": ["link", "printed"],
+        }
     ]
 
 

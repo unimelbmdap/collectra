@@ -1,6 +1,6 @@
 """What every object detector has in common.
 
-The detectors (YOLO, RF-DETR, DETR) share their settings, the way a setting
+The detectors (RF-DETR, DETR, and YOLO in collectra_yolo) share their settings, the way a setting
 given for one run beats the task's own, how old option names are still read,
 how a device is chosen, and how predictions for many images are made in batches
 and kept for ``run``. A backend adds only what is really its own.

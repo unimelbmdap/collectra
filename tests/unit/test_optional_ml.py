@@ -6,7 +6,8 @@ import textwrap
 
 
 def test_gui_and_pipeline_discovery_with_ml_backends_unavailable():
-    script = textwrap.dedent("""
+    script = textwrap.dedent(
+        """
         import importlib.abc
         import sys
         import tempfile
@@ -38,12 +39,11 @@ def test_gui_and_pipeline_discovery_with_ml_backends_unavailable():
             config = {'collectra_pipeline_metadata': {'name': 'Viewer', 'ext': 'collectra', 'version': '1'}}
             for name, kind in [
                 ('rfdetr', 'ObjectDetectorRFDETR'), ('detr', 'ObjectDetectorDETR'),
-                ('yolo', 'ObjectDetectorYOLO'), ('classifier', 'ImageClassifierTorchvision'),
+                ('classifier', 'ImageClassifierTorchvision'),
                 ('huggingface', 'ImageClassifierHuggingFace'), ('orienter', 'ImageOrienter'),
                 ('llm', 'LLM'),
                 ('sam3', 'ImageSegmenterSam3'),
                 ('seg_rfdetr', 'ImageSegmenterRFDETR'),
-                ('seg_yolo', 'ImageSegmenterYOLO'),
             ]:
                 config[name] = {'type': 'collectra.' + kind, 'model': 'unused.pt'}
             pipeline_path = root / 'pipeline.yaml'
@@ -77,8 +77,74 @@ def test_gui_and_pipeline_discovery_with_ml_backends_unavailable():
             assert api.update_display_text('text', 'edited')['success']
             assert yaml.safe_load((page / 'results.yaml').read_text())['text']['data'] == 'edited'
         assert not (blocked & set(sys.modules))
-    """)
+    """
+    )
     result = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_default_locked_dependency_graph_excludes_optional_backends():
+    """Catch indirect reintroduction of optional backends through the default install or extras."""
+    import tomllib
+    from collections import defaultdict
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    lock = tomllib.loads((root / "uv.lock").read_text())
+    packages = defaultdict(list)
+    for package in lock["package"]:
+        packages[package["name"]].append(package)
+
+    def reachable(extras=()):
+        pending = [("collectra", tuple(extras))]
+        seen = set()
+        while pending:
+            name, extras = pending.pop()
+            if (name, extras) in seen:
+                continue
+            seen.add((name, extras))
+            assert name in packages, f"Missing lockfile entry: {name}"
+            for package in packages[name]:
+                dependencies = list(package.get("dependencies", []))
+                for extra in extras:
+                    dependencies.extend(
+                        package.get("optional-dependencies", {}).get(extra, [])
+                    )
+                # Include every platform/version branch conservatively.
+                for dependency in dependencies:
+                    pending.append(
+                        (dependency["name"], tuple(dependency.get("extra", [])))
+                    )
+        return {name for name, _ in seen}
+
+    excluded = {
+        "ultralytics",
+        "ultralytics-thop",
+        "ultralytics-platform",
+        "drawyolo",
+        "surya-ocr",
+        "pyqt5",
+        "pyqt6",
+        "pyqt6-webengine",
+        "pyqtwebengine",
+        "torch",
+        "torchvision",
+        "timm",
+        "rfdetr",
+        "transformers",
+        "ensemble-boxes",
+        "numba",
+        "llvmlite",
+        "pydantic-ai-slim",
+        "llmloader",
+    }
+    assert not (reachable() & excluded)
+    assert {"torch", "torchvision", "timm", "rfdetr", "transformers"} <= reachable(
+        ["ml"]
+    )
+    assert {"ensemble-boxes", "numba", "llvmlite"} <= reachable(["ml"])
+    assert "pydantic-ai-slim" in reachable(["ml"])
+    assert "llmloader" not in reachable(["ml"])
+    assert not ({"ultralytics", "drawyolo"} & reachable(["ml"]))

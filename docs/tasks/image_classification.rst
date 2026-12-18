@@ -8,7 +8,7 @@ or crop. Configure the class names in the task's ``output`` list.
 .. toctree::
    :maxdepth: 1
 
-   ../yolo_classifier
+   yolo
    ../torchvision_classifier
    ../huggingface_classifier
    llm_classifier

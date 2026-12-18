@@ -15,9 +15,8 @@ from collectra import (
     ImageSegmentation,
     ImageSegmenterRFDETR,
     ImageSegmenterSam3,
-    ImageSegmenterYOLO,
 )
-from collectra.tasks.image_segmentation import rfdetr, sam3, sam3_training, yolo
+from collectra.tasks.image_segmentation import rfdetr, sam3, sam3_training
 from collectra.tasks.image_segmentation.data import SegmentationSample, export_dataset
 
 
@@ -45,24 +44,6 @@ def pipeline(path):
     return SimpleNamespace(
         name="mypipeline", path=path, data={"segment": {}}, save=Mock()
     )
-
-
-def test_yolo_training_copies_its_checkpoint_into_a_missing_pipeline_folder(
-    sample, tmp_path, missing, monkeypatch
-):
-    task = ImageSegmenterYOLO("segment", output="text_region", device="cpu")
-    task.pipeline = pipeline(missing)
-    output = tmp_path / "output"
-    export_dataset([sample], output / "dataset", prompts={"text_region": "text"})
-
-    def run(command, **kwargs):
-        (output / "weights").mkdir()
-        (output / "weights/best.pt").write_bytes(b"best weights")
-
-    monkeypatch.setattr(yolo.subprocess, "run", run)
-    destination = task.train([], output=output, reuse_data=True)
-    assert destination.parent == missing
-    assert destination.read_bytes() == b"best weights"
 
 
 def test_rfdetr_training_copies_its_checkpoint_into_a_missing_pipeline_folder(

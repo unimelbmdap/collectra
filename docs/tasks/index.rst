@@ -51,8 +51,6 @@ Command overview
 
    * - Task class
      - Commands
-   * - ObjectDetectorYOLO
-     - ``run``, ``train``
    * - ObjectDetectorRFDETR
      - ``run``, ``train``
    * - ObjectDetectorDETR
@@ -63,14 +61,10 @@ Command overview
      - ``run``, ``train``
    * - ImageSegmenterRFDETR
      - ``run``, ``train``
-   * - ImageSegmenterYOLO
-     - ``run``, ``train``
    * - LineDetectorRLSA
      - ``run``
    * - LineDetectorSurya
      - ``run``
-   * - ImageClassifierYOLO
-     - ``run``, ``train``
    * - ImageClassifierTorchvision
      - ``run``, ``train``
    * - ImageClassifierHuggingFace
@@ -89,6 +83,8 @@ Command overview
      - ``run``
    * - ConcatenateText
      - ``run``
+
+The YOLO tasks come from the separate collectra_yolo package; see :doc:`yolo`.
 
 Running tasks
 -------------

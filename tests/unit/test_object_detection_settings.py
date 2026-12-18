@@ -1,19 +1,18 @@
-"""The three object detectors share their common settings through one parent."""
+"""The object detectors share their common settings through one parent."""
 
+import sys
 import warnings
 from types import ModuleType
-import sys
 
 import pytest
 from pydantic import ValidationError
 
 import collectra
-from collectra import ObjectDetectorDETR, ObjectDetectorRFDETR, ObjectDetectorYOLO
+from collectra import ObjectDetectorDETR, ObjectDetectorRFDETR
 from collectra.tasks.object_detection.base import ObjectDetector
 
-DETECTORS = [ObjectDetectorYOLO, ObjectDetectorRFDETR, ObjectDetectorDETR]
+DETECTORS = [ObjectDetectorRFDETR, ObjectDetectorDETR]
 MODULES = {
-    ObjectDetectorYOLO: "yolo",
     ObjectDetectorRFDETR: "rfdetr",
     ObjectDetectorDETR: "detr",
 }
@@ -22,7 +21,7 @@ MODULES = {
 # --- the parent -------------------------------------------------------------------------
 
 
-def test_the_parent_is_exported_and_all_three_detectors_inherit_from_it():
+def test_the_parent_is_exported_and_every_detector_inherits_from_it():
     assert collectra.ObjectDetector is ObjectDetector
     for detector in DETECTORS:
         assert issubclass(detector, ObjectDetector)
@@ -37,12 +36,6 @@ def test_the_shared_defaults(detector):
 
 
 def test_backends_keep_the_defaults_that_only_make_sense_for_them():
-    assert (ObjectDetectorYOLO("d").batch, ObjectDetectorYOLO("d").learning_rate) == (
-        16,
-        0.01,
-    )
-    assert ObjectDetectorYOLO("d").weight_decay == 0.0005
-    assert ObjectDetectorYOLO("d").iou == 0.7
     assert (
         ObjectDetectorRFDETR("d").batch,
         ObjectDetectorRFDETR("d").learning_rate,
@@ -113,12 +106,6 @@ def test_giving_both_names_is_an_error(detector):
             detector("d", imgsz=640, resolution=320)
 
 
-def test_lr0_is_still_accepted_by_yolo_as_learning_rate():
-    with pytest.warns(FutureWarning, match="lr0.*deprecated.*learning_rate"):
-        task = ObjectDetectorYOLO("d", lr0=0.02)
-    assert task.learning_rate == 0.02
-
-
 # --- unknown settings --------------------------------------------------------------------
 
 
@@ -145,36 +132,6 @@ def test_known_settings_and_pipeline_wiring_raise_no_warning(detector):
         )
 
 
-# --- running: YOLO -----------------------------------------------------------------------
-
-
-def test_yolo_inference_uses_the_shared_threshold_and_its_own_iou(image, monkeypatch):
-    from tests.unit.test_yolo_task import FakeInferenceModel
-
-    fake_ops = ModuleType("torchvision.ops")
-    fake_ops.batched_nms = lambda *args, **kwargs: []
-    monkeypatch.setitem(sys.modules, "torchvision", ModuleType("torchvision"))
-    monkeypatch.setitem(sys.modules, "torchvision.ops", fake_ops)
-    calls = []
-
-    class Recording(FakeInferenceModel):
-        def __init__(self, path):
-            pass
-
-        def __call__(self, *args, **kwargs):
-            calls.append(kwargs)
-            return super().__call__(*args, **kwargs)
-
-    fake_models = ModuleType("ultralytics.models")
-    fake_models.YOLO = Recording
-    monkeypatch.setitem(sys.modules, "ultralytics.models", fake_models)
-    task = ObjectDetectorYOLO(
-        "d", model="m.pt", threshold=0.4, iou=0.5, resolution=960
-    )
-    task.run(image)
-    assert calls == [{"iou": 0.5, "conf": 0.4, "verbose": False, "imgsz": 960}]
-
-
 # --- training: each backend resolves the shared settings from the task --------------------
 
 
@@ -193,9 +150,6 @@ def capture(monkeypatch, detector):
 
 
 NAMES = {
-    ObjectDetectorYOLO: dict(
-        resolution="imgsz", learning_rate="lr0", weight_decay="weight_decay"
-    ),
     ObjectDetectorRFDETR: dict(
         resolution="resolution", learning_rate="lr", weight_decay="weight_decay"
     ),
@@ -239,25 +193,6 @@ def test_a_value_given_to_train_beats_the_task(detector, monkeypatch):
     assert seen["epochs"] == 2 and seen[names["learning_rate"]] == 0.1
     if names["resolution"]:
         assert seen[names["resolution"]] == 320
-
-
-def test_train_still_accepts_the_old_names_with_a_warning(monkeypatch):
-    seen = capture(monkeypatch, ObjectDetectorYOLO)
-    task = ObjectDetectorYOLO("d")
-    with pytest.warns(FutureWarning, match="imgsz.*deprecated"):
-        task.train(["x"], imgsz=256)
-    assert seen["imgsz"] == 256
-    with pytest.warns(FutureWarning, match="lr0.*deprecated"):
-        task.train(["x"], lr0=0.3)
-    assert seen["lr0"] == 0.3
-
-
-def test_train_rejects_the_old_and_new_name_together(monkeypatch):
-    capture(monkeypatch, ObjectDetectorYOLO)
-    with pytest.raises(ValueError, match="imgsz.*resolution"):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            ObjectDetectorYOLO("d").train(["x"], imgsz=1, resolution=2)
 
 
 # --- DETR: the resolution sets the size the image processor resizes to ---------------------
@@ -350,7 +285,7 @@ def test_the_parent_leaves_prediction_and_loading_to_the_backend():
 
 
 def test_a_device_is_chosen_for_the_machine(monkeypatch):
-    task = ObjectDetectorYOLO("d")
+    task = ObjectDetectorRFDETR("d")
     monkeypatch.setattr("platform.system", lambda: "Darwin")
     assert task._select_device() == "mps"
     monkeypatch.setattr("platform.system", lambda: "Linux")
@@ -362,4 +297,14 @@ def test_a_device_is_chosen_for_the_machine(monkeypatch):
 
 def test_something_that_is_not_a_mapping_is_left_for_pydantic_to_reject():
     with pytest.raises(ValidationError):
-        ObjectDetectorYOLO.model_validate("not a task")
+        ObjectDetectorRFDETR.model_validate("not a task")
+
+
+def test_a_renamed_option_is_read_from_either_name():
+    current = ObjectDetector._current_name
+    assert current("imgsz", "resolution", None, 640) == 640
+    assert current("imgsz", "resolution", None, None) is None
+    with pytest.warns(FutureWarning, match="imgsz.*deprecated.*resolution"):
+        assert current("imgsz", "resolution", 320, None) == 320
+    with pytest.raises(ValueError, match="imgsz.*resolution"):
+        current("imgsz", "resolution", 320, 640)

@@ -1,11 +1,9 @@
 """Image-classification task implementations."""
 
-from .yolo import ImageClassifierYOLO
-from .torchvision import ImageClassifierTorchvision
 from .huggingface import ImageClassifierHuggingFace
+from .torchvision import ImageClassifierTorchvision
 
 __all__ = [
-    "ImageClassifierYOLO",
     "ImageClassifierTorchvision",
     "ImageClassifierHuggingFace",
 ]

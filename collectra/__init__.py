@@ -15,12 +15,8 @@ _EXPORTS = {
     "Collectra": "collectra.pipelines.base",  # the former name of Pipeline
     "Task": "collectra.tasks.base",
     "TaskNode": "collectra.tasks.base",
-    "YOLOTask": "collectra.tasks.machine_learning.yolo",
     "ObjectDetector": "collectra.tasks.object_detection.base",
     "ObjectDetectionTask": "collectra.tasks.object_detection.base",  # the former name
-    "ObjectDetectorYOLO": "collectra.tasks.object_detection.yolo",
-    "ObjectDetectionYOLO": "collectra.tasks.object_detection.yolo",  # the former name
-    "ImageClassifierYOLO": "collectra.tasks.image_classifier.yolo",
     "ImageClassifierTorchvision": "collectra.tasks.image_classifier.torchvision",
     "ImageClassifierHuggingFace": "collectra.tasks.image_classifier.huggingface",
     "ObjectDetectorDETR": "collectra.tasks.object_detection.detr",
@@ -34,8 +30,6 @@ _EXPORTS = {
     "ImageSegmentationSam3": "collectra.tasks.image_segmentation.sam3",  # the former name
     "ImageSegmenterRFDETR": "collectra.tasks.image_segmentation.rfdetr",
     "ImageSegmentationRFDETR": "collectra.tasks.image_segmentation.rfdetr",  # the former name
-    "ImageSegmenterYOLO": "collectra.tasks.image_segmentation.yolo",
-    "ImageSegmentationYOLO": "collectra.tasks.image_segmentation.yolo",  # the former name
     "LLM": "collectra.tasks.llms",
     "LLMClassifier": "collectra.tasks.llms",
     "LLMCanonicaliser": "collectra.tasks.canonicalisers",
@@ -72,12 +66,25 @@ def __getattr__(name: str):
     try:
         module_name = _EXPORTS[name]
     except KeyError as error:
-        raise AttributeError(
-            f"module {__name__!r} has no attribute {name!r}"
-        ) from error
-    value = getattr(import_module(module_name), name)
+        value = _registered_task(name, error)
+    else:
+        value = getattr(import_module(module_name), name)
     globals()[name] = value
     return value
+
+
+def _registered_task(name: str, error: KeyError):
+    """A task another package registers as ``collectra.<name>``, as pipeline files name it."""
+    if not name.startswith("_"):
+        from .registry import MOVED_TASKS, UnknownTask, load_task, not_installed
+
+        full_name = f"{__name__}.{name}"
+        try:
+            return load_task(MOVED_TASKS.get(full_name, full_name))
+        except UnknownTask:
+            if full_name in MOVED_TASKS:
+                raise not_installed(full_name) from error
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from error
 
 
 def __dir__() -> list[str]:

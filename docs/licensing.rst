@@ -8,8 +8,10 @@ The project's licence does not replace those terms.
 Installation choices
 -----------------------
 
-``pip install collectra`` installs the core without Ultralytics or drawyolo.
-``pip install "collectra[yolo]"`` adds both for YOLO tasks and previews.
+``pip install collectra`` installs the core without Ultralytics or drawyolo, and
+no code in Collectra imports them. The YOLO tasks are in the separate
+`collectra_yolo <https://github.com/unimelbmdap/collectra_yolo>`_ package, which is
+licensed under AGPL-3.0-or-later and installed on its own.
 The lockfile records optional packages too; their presence there does not mean
 that a default installation installs them.
 
@@ -21,12 +23,12 @@ that a default installation installs them.
      - Code licence
      - What to check
    * - Ultralytics YOLO
-     - AGPL-3.0, or separately negotiated commercial terms
-     - The optional YOLO integration combines with Ultralytics. Installing an
-       extra does not exempt that combination from applicable AGPL obligations.
+     - AGPL-3.0, or a paid Ultralytics Enterprise License
+     - Used only by collectra_yolo, which is AGPL-3.0-or-later. Collectra itself
+       does not use it.
    * - drawyolo
      - Apache-2.0
-     - Also depends on Ultralytics, so it belongs in the YOLO extra.
+     - Also depends on Ultralytics, so only collectra_yolo uses it.
    * - RF-DETR
      - Apache-2.0 for the open-source package
      - Select Apache-designated models; Plus components have separate terms.
@@ -63,8 +65,8 @@ and model files. The backend table is guidance, not a complete third-party
 notice inventory or legal clearance of a release.
 
 The default installation still contains dependencies with their own obligations,
-including file-level copyleft licences such as MPL. Excluding YOLO does not
-mean every installed file is Apache-2.0, or settle the legal status of the
+including file-level copyleft licences such as MPL. Leaving YOLO out of Collectra does
+not mean every installed file is Apache-2.0, or settle the legal status of the
 integration code distributed with Collectra.
 
 Before a release, maintainers should confirm the provenance of copied or adapted

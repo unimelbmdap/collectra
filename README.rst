@@ -55,16 +55,17 @@ It also includes ``llmloader`` and its provider integrations for executing LLM
 tasks. Viewing a pipeline containing LLM tasks does not require ``llmloader``.
 Model execution still requires compatible hardware and backend wheels.
 
-YOLO tasks and their annotation previews require the optional ``yolo`` extra:
+The YOLO tasks (object detection, image classification and segmentation) are in
+the separate `collectra_yolo <https://github.com/unimelbmdap/collectra_yolo>`_
+package, because Ultralytics is licensed under AGPL-3.0. Install both packages
+together:
 
 .. code-block:: bash
 
-    pip install "collectra[yolo]"
+    pip install "collectra[ml] @ git+https://github.com/unimelbmdap/collectra.git" \
+        "collectra_yolo @ git+https://github.com/unimelbmdap/collectra_yolo.git"
 
-The default installation excludes Torch, Ultralytics and drawyolo. The YOLO extra
-installs both; Ultralytics is AGPL-licensed and its terms apply where relevant
-to combined applications. Making it optional does not remove those obligations.
-Other backends and the RLSA line detector do not require this extra.
+The default installation excludes Torch.
 
 Collectra's own code remains Apache-2.0. Optional backends and model weights
 retain their own licences: in particular, check Surya's version and weights,
@@ -73,10 +74,9 @@ and the GUI backend selected by pywebview. See the
 before distributing a pipeline or bundled application.
 
 For a source checkout, ``uv sync`` and ``uv run collectra ...`` use the default
-installation without Torch. Add ``--extra ml`` for the Torch backends or
-``--extra yolo`` for YOLO. To run the complete test suite, use
-``uv sync --group dev --extra ml --extra yolo`` followed by
-``uv run --extra ml --extra yolo pytest``.
+installation without Torch. Add ``--extra ml`` for the Torch backends. To run the
+complete test suite, use ``uv sync --group dev --extra ml`` followed by
+``uv run --extra ml pytest``.
 
 Alternatively, install the development version directly from GitHub:
 
@@ -323,12 +323,15 @@ Built-in task types include:
 * ``collectra.OCRHuggingFace``: recognize text with Transformers image-to-text
   models such as DeepSeek-OCR-2 or PaddleOCR-VL, with fine-tuning.
 * ``collectra.ConcatenateText``: combine text artefacts.
-* ``collectra.ObjectDetectorYOLO``, ``collectra.ObjectDetectorDETR``,
-  ``collectra.ObjectDetectorRFDETR``, and ``collectra.ObjectDetectorSam3``: produce
-  labelled object crops.
-* ``collectra.ImageClassifierYOLO``, ``collectra.ImageClassifierTorchvision``, and
+* ``collectra.ObjectDetectorDETR``, ``collectra.ObjectDetectorRFDETR``, and
+  ``collectra.ObjectDetectorSam3``: produce labelled object crops.
+* ``collectra.ImageClassifierTorchvision`` and
   ``collectra.ImageClassifierHuggingFace``: classify images or crops, producing
   ``Link`` artefacts that retain a reference to the classified image.
+* ``collectra_yolo.ObjectDetectorYOLO``, ``collectra_yolo.ImageClassifierYOLO``
+  and ``collectra_yolo.ImageSegmenterYOLO``: the YOLO tasks, provided by the
+  separate collectra_yolo package. Pipelines that still give their old names,
+  such as ``collectra.ObjectDetectorYOLO``, run the same once it is installed.
 * ``collectra.LLM``: process inputs with a configured language model.
 
 Choose model weights trained for the objects or classes in your collection.

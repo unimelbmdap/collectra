@@ -4,9 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from collectra import ObjectDetectorRFDETR, ObjectDetectorYOLO
+from collectra import ObjectDetectorRFDETR
 from collectra.cli import invoke
-from collectra.tasks.object_detection.adaptation_commands import _output_path
+from collectra.tasks.object_detection.adaptation_commands import (
+    _check_fusion,
+    _output_path,
+)
 
 
 @pytest.mark.parametrize(
@@ -14,7 +17,6 @@ from collectra.tasks.object_detection.adaptation_commands import _output_path
     [
         (ObjectDetectorRFDETR, "adapt-input-channels"),
         (ObjectDetectorRFDETR, "adapt-feature-fusion"),
-        (ObjectDetectorYOLO, "adapt-feature-fusion"),
     ],
 )
 def test_command_rejects_invalid_options_before_loading_models(tmp_path, task, command):
@@ -39,3 +41,14 @@ def test_output_defaults_and_overwrite_protection(tmp_path):
     assert _output_path(source, output, 5, "15ch", True) == output
     with pytest.raises(ValueError, match="does not exist"):
         _output_path(tmp_path / "missing.pth", None, 5, "15ch", False)
+
+
+def test_fusion_options_are_checked():
+    _check_fusion(5, 0, 64)
+    _check_fusion(5, 4, 1)
+    with pytest.raises(ValueError, match="reference_view"):
+        _check_fusion(5, 5, 64)
+    with pytest.raises(ValueError, match="reference_view"):
+        _check_fusion(5, -1, 64)
+    with pytest.raises(ValueError, match="hidden_dim"):
+        _check_fusion(5, 0, 0)

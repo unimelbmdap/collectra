@@ -1,7 +1,7 @@
 Evaluating an Object Detector
 =============================
 
-Every object detector (:doc:`YOLO <object_detection_yolo>`,
+Every object detector (:doc:`YOLO <yolo>`,
 :doc:`RF-DETR <object_detection_rfdetr>`, :doc:`DETR <object_detection_detr>`
 and :doc:`SAM 3 <object_detection_sam3>`) has an ``evaluate`` command. It runs
 the detector on pages whose regions were marked by hand (*gold* pages) and
