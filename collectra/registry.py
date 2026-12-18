@@ -69,8 +69,7 @@ MOVED_TASKS = {
 
 # How to install each package that tasks moved to.
 PACKAGE_INSTALLS = {
-    "collectra_yolo": 'pip install "collectra_yolo @ '
-    'git+https://github.com/unimelbmdap/collectra_yolo.git"',
+    "collectra_yolo": "pip install collectra_yolo",
 }
 
 

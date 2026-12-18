@@ -37,12 +37,11 @@ A pipeline file that gives a former name, such as ``collectra.ObjectDetectorYOLO
 runs the same once collectra_yolo is installed. Without collectra_yolo, Collectra
 cannot run a pipeline that uses these tasks, and says how to install it.
 
-Install both packages together:
+Install it from PyPI. This also installs Collectra with its ML extra:
 
 .. code-block:: bash
 
-    pip install "collectra[ml] @ git+https://github.com/unimelbmdap/collectra.git" \
-        "collectra_yolo @ git+https://github.com/unimelbmdap/collectra_yolo.git"
+    pip install collectra_yolo
 
 The `collectra_yolo documentation <https://unimelbmdap.github.io/collectra_yolo>`_
 describes the settings and commands of each task.

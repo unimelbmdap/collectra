@@ -2,7 +2,10 @@
 
 .. start-badges
 
-|testing badge| |coverage badge| |docs badge| |black badge|
+|pypi badge| |testing badge| |coverage badge| |docs badge| |black badge|
+
+.. |pypi badge| image:: https://img.shields.io/pypi/v/collectra?color=blue
+    :target: https://pypi.org/project/collectra/
 
 .. |testing badge| image:: https://github.com/unimelbmdap/collectra/actions/workflows/testing.yml/badge.svg
     :target: https://github.com/unimelbmdap/collectra/actions
@@ -56,14 +59,13 @@ tasks. Viewing a pipeline containing LLM tasks does not require ``llmloader``.
 Model execution still requires compatible hardware and backend wheels.
 
 The YOLO tasks (object detection, image classification and segmentation) are in
-the separate `collectra_yolo <https://github.com/unimelbmdap/collectra_yolo>`_
-package, because Ultralytics is licensed under AGPL-3.0. Install both packages
-together:
+the separate `collectra_yolo <https://pypi.org/project/collectra_yolo/>`_
+package, because Ultralytics is licensed under AGPL-3.0. Installing it also
+installs Collectra with its ML extra:
 
 .. code-block:: bash
 
-    pip install "collectra[ml] @ git+https://github.com/unimelbmdap/collectra.git" \
-        "collectra_yolo @ git+https://github.com/unimelbmdap/collectra_yolo.git"
+    pip install collectra_yolo
 
 The default installation excludes Torch.
 
