@@ -2,7 +2,7 @@
 
 .. start-badges
 
-|pypi badge| |testing badge| |coverage badge| |docs badge| |black badge|
+|pypi badge| |testing badge| |coverage badge| |docs badge| |black badge| |license badge|
 
 .. |pypi badge| image:: https://img.shields.io/pypi/v/collectra?color=blue
     :target: https://pypi.org/project/collectra/
@@ -18,6 +18,9 @@
 
 .. |coverage badge| image:: https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/rbturnbull/f1d9191993105301fd6f813fe1e659f6/raw/coverage-badge.json
     :target: https://unimelbmdap.github.io/collectra/coverage/
+
+.. |license badge| image:: https://img.shields.io/badge/licence-Apache--2.0-blue.svg
+    :target: https://github.com/unimelbmdap/collectra/blob/main/LICENSE
 
 .. end-badges
 
