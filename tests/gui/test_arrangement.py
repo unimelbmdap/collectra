@@ -314,3 +314,15 @@ def test_a_chat_tab_is_kept():
     }
     tabs = sanitize_arrangement(arrangement)["panels"]["bottom"]["tabs"]
     assert tabs == [{"kind": "chat"}]
+
+
+def test_a_map_tab_is_kept():
+    arrangement = {
+        "version": 1,
+        "panels": {
+            "bottom": {"active": 1, "tabs": [{"kind": "chat"}, {"kind": "map"}]}
+        },
+    }
+    panel = sanitize_arrangement(arrangement)["panels"]["bottom"]
+    assert panel["tabs"] == [{"kind": "chat"}, {"kind": "map"}]
+    assert panel["active"] == 1

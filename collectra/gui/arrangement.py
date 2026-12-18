@@ -17,7 +17,7 @@ from platformdirs import user_cache_dir
 logger = logging.getLogger(__name__)
 
 VERSION = 1
-TAB_KINDS = {"dag", "table", "chat", "node"}
+TAB_KINDS = {"dag", "table", "chat", "map", "node"}
 DIRECTIONS = {"left", "right", "above", "below"}
 MAX_LAYOUT_OPS = 200
 PIXEL_FLEX = re.compile(r"^0 [01] \d+(\.\d+)?(px|%)$")
@@ -86,7 +86,7 @@ def _sanitize_sizes(sizes):
 def _sanitize_tab(tab):
     if not isinstance(tab, dict) or tab.get("kind") not in TAB_KINDS:
         return None
-    if tab["kind"] in ("dag", "table", "chat"):
+    if tab["kind"] in ("dag", "table", "chat", "map"):
         return {"kind": tab["kind"]}
     group = tab.get("group")
     if not isinstance(group, str) or not group:
@@ -105,11 +105,10 @@ class ArrangementStore:
             str(Path(pipeline_directory).resolve()).encode()
         ).hexdigest()
         directory = (
-            Path(user_cache_dir("collectra", appauthor=False))
-            / "gui-arrangements"
+            Path(user_cache_dir("collectra", appauthor=False)) / "gui-arrangements"
         )
         name = pipeline_name or Path(pipeline_directory).name
-        name = re.sub(r'[/\\\x00-\x1f]', "_", name).strip()
+        name = re.sub(r"[/\\\x00-\x1f]", "_", name).strip()
         if name in {"", ".", ".."}:
             name = "pipeline"
         self.path = directory / name / f"{key}.yaml"
@@ -136,23 +135,34 @@ class ArrangementStore:
     def custom_layouts(self):
         try:
             return sorted(
-                (p for p in self.path.parent.glob("*.y*ml")
-                 if p != self.path and not re.fullmatch(r"[0-9a-f]{64}", p.stem)
-                 and p.suffix in {".yaml", ".yml"}),
+                (
+                    p
+                    for p in self.path.parent.glob("*.y*ml")
+                    if p != self.path
+                    and not re.fullmatch(r"[0-9a-f]{64}", p.stem)
+                    and p.suffix in {".yaml", ".yml"}
+                ),
                 key=lambda p: p.name.casefold(),
             )
         except OSError:
             return []
 
     def save_named(self, name: str, arrangement: dict):
-        if (not isinstance(name, str) or not name.strip()
-                or name.strip() in {".", ".."}
-                or re.search(r'[/\\\x00-\x1f]', name)
-                or re.fullmatch(r"[0-9a-f]{64}", name.strip())):
-            raise ValueError("Enter a layout name without slashes or control characters.")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or name.strip() in {".", ".."}
+            or re.search(r"[/\\\x00-\x1f]", name)
+            or re.fullmatch(r"[0-9a-f]{64}", name.strip())
+        ):
+            raise ValueError(
+                "Enter a layout name without slashes or control characters."
+            )
         path = self.path.parent / (name.strip() + ".yaml")
         if path.exists():
-            raise ValueError("A layout with that name already exists. Choose another name.")
+            raise ValueError(
+                "A layout with that name already exists. Choose another name."
+            )
         self._write_file(path, arrangement, raise_errors=True)
 
     def write(self, arrangement: dict) -> None:
