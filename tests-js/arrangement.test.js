@@ -101,7 +101,7 @@ describe('restorePanelTabs', () => {
             ['node', 'locality', 'loc-1'],
         ]);
         expect(panel.tabs[1].label).toBe('Primary Label Unoriented');
-        expect(panel.tabs[0].label).toBe('DAG');
+        expect(panel.tabs[0].label).toBe('Pipeline');
     });
 
     it('leaves a tab blank when this page has no instance of its node', () => {

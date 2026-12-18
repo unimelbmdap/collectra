@@ -18,8 +18,8 @@ describe('Fit DAG to view lives on the DAG tab, not in the toolbar', () => {
         const tag = html.slice(at, at + 1200);
         const button = tag.slice(tag.indexOf('<button class="dag-fit-btn"'), tag.indexOf('</button>') + 9);
         expect(button).toContain('onclick="resetDag()"');
-        expect(button).toContain('title="Fit DAG to view"');
-        expect(button).toContain('aria-label="Fit DAG to view"');
+        expect(button).toContain('title="Fit pipeline to view"');
+        expect(button).toContain('aria-label="Fit pipeline to view"');
     });
 
     it('draws the four-corner fit frame, not a circular refresh arrow', () => {
@@ -44,5 +44,14 @@ describe('Fit DAG to view lives on the DAG tab, not in the toolbar', () => {
         for (const [name, at] of Object.entries(containers)) {
             expect(html.slice(at, at + 1200), name).toContain('dag-fit-btn');
         }
+    });
+});
+
+describe('the pipeline view is not called a DAG in the text people read', () => {
+    it('names the pipeline in the empty-panel hints', () => {
+        expect(html).not.toContain('>Drag a DAG node');
+        expect(html).not.toContain('Select a node in the DAG');
+        expect(html).toContain("Drag a pipeline node, artefact, or task into this panel's tab strip");
+        expect(html).toContain('Select a node in the pipeline to view details');
     });
 });

@@ -94,7 +94,7 @@ function restorePanelTabs(panel, spec, {makeId, instancesFor, labelFor}) {
         if (saved.kind === 'dag') {
             if (seen.has('dag')) return;
             seen.add('dag');
-            tab = new TabType({id: makeId(), nodeId: null, label: 'DAG', kind: 'dag'});
+            tab = new TabType({id: makeId(), nodeId: null, label: 'Pipeline', kind: 'dag'});
         } else if (saved.kind === 'table') {
             if (seen.has('table')) return;
             seen.add('table');
