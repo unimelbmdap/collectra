@@ -67,7 +67,9 @@ ml = [
 # Meta's SAM 3 needs triton, which only has Linux wheels, and leaves most of its
 # own dependencies undeclared. Install with `uv sync --extra sam3` on a Linux GPU machine.
 sam3 = [
-    "sam3 @ git+https://github.com/facebookresearch/sam3.git ; sys_platform == 'linux'",
+    # PyPI refuses a dependency given as a URL, so name the package here and take
+    # it from GitHub in a source checkout (see [tool.uv.sources]).
+    "sam3 ; sys_platform == 'linux'",
     "einops ; sys_platform == 'linux'",
     "setuptools (<81) ; sys_platform == 'linux'",
     "triton ; sys_platform == 'linux'",
@@ -169,3 +171,6 @@ include = [
     { path = "collectra/gui/vendor", format = ["sdist", "wheel"] },
     { path = "collectra/gui/openseadragon", format = ["sdist", "wheel"] },
 ]
+
+[tool.uv.sources]
+sam3 = { git = "https://github.com/facebookresearch/sam3.git" }
